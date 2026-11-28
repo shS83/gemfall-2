@@ -25,18 +25,23 @@ struct Drop{int index;float from;};
 struct Star{float x,y,r,brightness,phase,speed;};
 struct Meteor{float x,y,vx,vy,life,maxlife;};
 struct Smoke{float x,y,vx,vy,life,maxlife,r,phase;};
-struct Flame{float x,y,life,maxlife,phase;int type;};
+struct Flame{float x,y,life,maxlife,phase,emit;int type;};
+struct Ember{float x,y,vx,vy,life,maxlife,r,phase;};
 enum class Phase{Begin,Idle,Swap,Undo,Pop,Fall,NameEntry,Over};
 struct Game{
  SDL_Window* win{};SDL_Renderer* ren{};TTF_Font* font{};std::mt19937 rng{std::random_device{}()};
  std::unordered_map<std::string,SDL_Texture*> textcache;
  Board b{};Mask marked{};std::vector<Particle> particles;std::vector<Drop> drops;
- Phase phase=Phase::Begin;int cursor=0,selected=-1,a=-1,z=-1,score=0,best=0,chain=0;float timer=30,elapsed=0,phaseTime=0,shake=0;bool running=true,full=false;
+ Phase phase=Phase::Begin;int cursor=0,selected=-1,a=-1,z=-1,score=0,best=0,chain=0;float timer=60,elapsed=0,phaseTime=0,shake=0;bool running=true,full=false;
  std::filesystem::path save;
  std::vector<Star> stars;
  std::vector<Meteor> meteors;
  std::vector<Smoke> smoke;
  std::vector<Flame> flames;
+ std::vector<Ember> embers;
+ int level=1,levelScore=0;
+ int goal() const {return 10+10*level;}
+ static constexpr float roundTime=60.f;
  SDL_Texture* softGlow{};
  float meteorDelay=3.0f;
  std::vector<SDL_Vertex> fxVertices;
@@ -83,7 +88,23 @@ struct Game{
   std::erase_if(meteors,[](const auto& m){return m.life<=0;});
   for(auto& p:smoke){p.life-=dt;p.x+=(p.vx+std::sin(elapsed*3+p.phase)*13)*dt;p.y+=p.vy*dt;p.vy-=12*dt;p.r+=13*dt;}
   std::erase_if(smoke,[](const auto& p){return p.life<=0;});
-  for(auto& f:flames)f.life-=dt;
+  for(auto& f:flames){
+   f.life-=dt;f.emit+=dt*46;
+   while(f.emit>=1 && f.life>0){
+    f.emit-=1;
+    if(embers.size()>=4096)continue;
+    float angle=rnd()*2*PI,rad=std::sqrt(rnd())*S*.30f,l=.65f+rnd()*.65f;
+    embers.push_back({f.x+std::cos(angle)*rad,f.y+std::sin(angle)*rad,(rnd()-.5f)*22,-24-rnd()*43,l,l,9+rnd()*9,rnd()*2*PI});
+   }
+  }
+  for(auto& p:embers){
+   p.life-=dt;p.x+=(p.vx+std::sin(elapsed*3+p.phase)*10)*dt;p.y+=p.vy*dt;p.vy-=8*dt;p.r+=7*dt;
+   if(p.life<=0 && smoke.size()<2048){
+    float l=1.4f+rnd()*1.1f;
+    smoke.push_back({p.x,p.y,p.vx*.6f,p.vy*.65f,l,l,p.r,rnd()*2*PI});
+   }
+  }
+  std::erase_if(embers,[](const auto& p){return p.life<=0;});
   std::erase_if(flames,[](const auto& f){return f.life<=0;});
  }
  void sky(){
@@ -110,27 +131,23 @@ struct Game{
    float a=.30f*std::min(1.f,u*8)*(1-u)*(1-u);
    glow(p.x,p.y,p.r,p.r*.88f,{.39f,.42f,.48f},a,SDL_BLENDMODE_BLEND);
   }
+  // Rounded ignition source, with soft edges and gradual fade.
   for(const auto& f:flames){
-   float u=1-f.life/f.maxlife, a=(1-u)*(1-u);
-   RGB c=palette[f.type];float r=S*.37f;
-   glow(f.x,f.y-14*u,r*2.7f,r*2.7f,{1,.31f,.04f},a*.75f,SDL_BLENDMODE_ADD);
-   glow(f.x,f.y,r*1.9f,r*1.9f,c,a*.8f,SDL_BLENDMODE_ADD);
-   SDL_SetRenderDrawBlendMode(ren,SDL_BLENDMODE_ADD);
-   // Initial fire silhouette follows the same 16-sided crown as the gem.
-   for(int k=0;k<16;++k){
-    float a0=2*PI*k/16-PI/2,a1=2*PI*(k+1)/16-PI/2;
-    auto point=[&](float angle){float flicker=1+.12f*std::sin(angle*5+elapsed*30+f.phase);return SDL_FPoint{f.x+std::cos(angle)*r*flicker*(1-.35f*u),f.y+std::sin(angle)*r*flicker-18*u};};
-    batchTriangle({f.x,f.y-6*u},point(a0),point(a1),{1,.36f,.055f},a*.65f);
-   }
-   // Rising tongues of flame, bright white-yellow roots and orange tips.
-   for(int k=0;k<7;++k){
-    float dx=(k-3)*r*.23f, h=(r+38*u)*( .65f+.35f*std::sin(f.phase+k*2.7f+elapsed*22));
-    float xx=f.x+dx,yy=f.y-10*u;
-    batchTriangle({xx-r*.26f,yy},{xx+r*.26f,yy},{xx+std::sin(elapsed*16+k)*5,yy-h},{1,.27f,.025f},a*.7f);
-    batchTriangle({xx-r*.12f,yy},{xx+r*.12f,yy},{xx,yy-h*.60f},{1,.91f,.40f},a*.82f);
-   }
+   float u=1-f.life/f.maxlife;
+   float a=std::min(1.f,u*12)*(1-u)*(1-u);
+   float r=S*.43f;
+   glow(f.x,f.y,r*1.65f,r*1.65f,{1,.16f,.015f},a*.55f,SDL_BLENDMODE_ADD);
+   glow(f.x,f.y-3,r,r,{1,.48f,.05f},a*.85f,SDL_BLENDMODE_ADD);
+   glow(f.x,f.y-4,r*.65f,r*.65f,{1,.91f,.52f},a*.85f,SDL_BLENDMODE_ADD);
   }
-  SDL_SetRenderDrawBlendMode(ren,SDL_BLENDMODE_ADD);flushFX();
+  for(const auto& p:embers){
+   float u=1-p.life/p.maxlife;
+   float a=std::min(1.f,u*9)*(1-u);
+   RGB hot{1.f,.25f+.65f*(1-u),.035f+.36f*(1-u)};
+   // Cool continuously from luminous orange to transparent gray.
+   glow(p.x,p.y,p.r,p.r*1.35f,hot,a*.55f*(1-u),SDL_BLENDMODE_ADD);
+   glow(p.x,p.y,p.r*1.12f,p.r*1.25f,{.42f,.39f,.39f},a*u*.28f,SDL_BLENDMODE_BLEND);
+  }
   SDL_SetRenderDrawBlendMode(ren,SDL_BLENDMODE_BLEND);
   for(const auto& p:particles){
    float l=p.life/p.maxlife,q=p.size*(.45f+.55f*l);
@@ -207,20 +224,17 @@ struct Game{
  float gx(int i){return BX+(i%N+.5f)*S;}float gy(int i){return BY+(i/N+.5f)*S;}
  void burst(int i){
   int t=b[i];float x=gx(i),y=gy(i);
-  if(flames.size()<256)flames.push_back({x,y,.58f,.58f,rnd()*2*PI,t});
+  if(flames.size()<256)flames.push_back({x,y,1.05f,1.05f,rnd()*2*PI,0,t});
   for(int k=0;k<180&&particles.size()<16000;++k){
    float ang=rnd()*2*PI,v=90+rnd()*410,l=.45f+rnd()*.95f;
    particles.push_back({x,y,std::cos(ang)*v,std::sin(ang)*v-45,l,l,1+rnd()*4.5f,ang,(rnd()-.5f)*24,t});
   }
-  for(int k=0;k<28&&smoke.size()<2048;++k){
-   float l=1.1f+rnd()*1.3f;
-   smoke.push_back({x+(rnd()-.5f)*S*.48f,y+(rnd()-.5f)*S*.24f,(rnd()-.5f)*55,-25-rnd()*75,l,l,9+rnd()*12,rnd()*2*PI});
-  }
+
  }
  void state(Phase p){phase=p;phaseTime=0;}
- void start(){b=fresh(rng);particles.clear();smoke.clear();flames.clear();drops.clear();marked={};cursor=0;selected=a=z=-1;score=chain=0;timer=30;shake=0;state(Phase::Begin);}
+ void start(){b=fresh(rng);particles.clear();smoke.clear();flames.clear();embers.clear();drops.clear();marked={};cursor=0;selected=a=z=-1;score=chain=levelScore=0;level=1;timer=roundTime;shake=0;state(Phase::Begin);}
  void finish(){best=std::max(best,score);std::ofstream(save)<<best;selected=-1;playerName.clear();if(score>0&&(records.size()<10||score>records.back().points)){state(Phase::NameEntry);SDL_StartTextInput(win);}else state(Phase::Over);}
- void check(){marked=matches(b);if(any(marked)){++chain;for(int i=0;i<N*N;++i)if(marked[i]){burst(i);score+=chain;}shake=std::min(7.f,2.f+chain);state(Phase::Pop);}else{if(!has_move(b))b=fresh(rng);chain=0;state(Phase::Idle);}}
+ void check(){marked=matches(b);if(any(marked)){++chain;for(int i=0;i<N*N;++i)if(marked[i]){burst(i);score+=chain;levelScore+=chain;}shake=std::min(7.f,2.f+chain);state(Phase::Pop);}else{if(!has_move(b))b=fresh(rng);chain=0;state(Phase::Idle);}}
  void collapse(){
   drops.clear();for(int x=0;x<N;++x){int write=N-1;for(int y=N-1;y>=0;--y){int i=y*N+x;if(marked[i])continue;int j=write*N+x;b[j]=b[i];if(write!=y)drops.push_back({j,gy(i)});--write;}
    int count=write+1;for(int y=write;y>=0;--y){int j=y*N+x;b[j]=int(rng()%Types);drops.push_back({j,gy(j)-count*S});}}
@@ -248,7 +262,12 @@ struct Game{
   else if(phase==Phase::Undo&&phaseTime>=.17f){std::swap(b[a],b[z]);state(Phase::Idle);}
   else if(phase==Phase::Pop&&phaseTime>=.18f)collapse();
   else if(phase==Phase::Fall&&phaseTime>=.27f)check();
-  if(timer<=0&&phase==Phase::Idle)finish();
+  if(phase==Phase::Idle){
+   if(levelScore>=goal()){
+    ++level;levelScore=0;timer=roundTime;selected=-1;chain=0;
+    state(Phase::Begin);
+   }else if(timer<=0)finish();
+  }
  }
  void render(){
   sky();
@@ -257,7 +276,11 @@ struct Game{
   text("TIME",34,175,25,{.7f,.65f,.9f});text(std::to_string(int(std::ceil(timer))),34,210,48,{.4f,.9f,1});
   text("SCORE",34,300,25,{.7f,.65f,.9f});text(std::to_string(score),34,335,48);
   text("BEST",34,425,25,{.7f,.65f,.9f});text(std::to_string(best),34,460,34);
-  rect(34,270,156,6,{.15f,.12f,.25f});rect(34,270,156*timer/30,6,{.3f,.8f,1});
+  text("LEVEL",34,535,25,{.7f,.65f,.9f});text(std::to_string(level),34,567,36,{1,.77f,.35f});
+  text("TARGET",34,620,23,{.7f,.65f,.9f});
+  text(std::to_string(levelScore)+" / "+std::to_string(goal()),34,651,28,{.5f,.9f,1});
+  rect(34,690,156,6,{.15f,.12f,.25f});rect(34,690,156*std::min(1.f,float(levelScore)/goal()),6,{.7f,.4f,1});
+  rect(34,270,156,6,{.15f,.12f,.25f});rect(34,270,156*timer/roundTime,6,{.3f,.8f,1});
   float off=std::sin(elapsed*100)*shake;
   if(boardArt){SDL_FRect dst{ART_X+off,ART_Y,ART_SIZE,ART_SIZE};SDL_RenderTexture(ren,boardArt,nullptr,&dst);}
   else {
@@ -276,7 +299,10 @@ struct Game{
   text("ARROWS / SPACE  |  MOUSE  |  F11",W/2,730,20,{.65f,.6f,.85f},true);
   if(phase==Phase::Begin||phase==Phase::Over||phase==Phase::NameEntry){
    rect(0,0,W,H,{.015f,.01f,.04f},.88f);
-   if(phase==Phase::Begin)text("BEGIN",W/2,320,100,{.6f,.9f,1},true);
+   if(phase==Phase::Begin){
+    text("LEVEL "+std::to_string(level),W/2,290,76,{.6f,.9f,1},true);
+    text("TARGET: "+std::to_string(goal())+" POINTS",W/2,390,36,{1,.8f,.4f},true);
+   }
    else if(phase==Phase::NameEntry){
     text("NEW HIGH SCORE!",W/2,140,64,{1,.75f,.3f},true);
     text("SCORE  "+std::to_string(score),W/2,245,48,{1,1,1},true);
@@ -296,7 +322,7 @@ struct Game{
 };
 int main(){
  if(!SDL_Init(SDL_INIT_VIDEO)){std::cerr<<SDL_GetError()<<'\n';return 1;}if(!TTF_Init()){std::cerr<<SDL_GetError()<<'\n';SDL_Quit();return 1;}
- std::cerr<<"Gemfall 2 v0.1.3 - Stellar Fire\n";
+ std::cerr<<"Gemfall 2 v0.1.4 - Rising Fire\n";
  Game g;
  if(!SDL_CreateWindowAndRenderer("Gemfall 2",1280,960,SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY,&g.win,&g.ren)){std::cerr<<SDL_GetError()<<'\n';TTF_Quit();SDL_Quit();return 1;}
  SDL_SetRenderLogicalPresentation(g.ren,int(W),int(H),SDL_LOGICAL_PRESENTATION_LETTERBOX);

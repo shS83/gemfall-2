@@ -11,7 +11,7 @@ ctest --test-dir build --output-on-failure
 ./build/gemfall2
 ```
 
-Arrows and Space/Enter or mouse select gems. Adjacent diagonal swaps are supported. Invalid swaps animate back. F11 toggles fullscreen; Escape exits. A round lasts 30 seconds. Best score is persisted in the SDL preference directory. The game uses procedural faceted gems, additive glow, particles, combo multipliers, screen shake and scalable geometry. No Python required. Optional artwork: place pelitausta_2.png and gemfall2_logo.png in the project root or assets/ directory. The board artwork is drawn behind the 8x8 grid, and the finished sequel logo is drawn as-is. Missing images use procedural fallback artwork. Set GEMFALL_FONT to a TTF path if needed.
+Arrows and Space/Enter or mouse select gems. Adjacent diagonal swaps are supported. Invalid swaps animate back. F11 toggles fullscreen; Escape exits. Each level lasts 60 seconds. Targets are 20, 30, 40 and so on. Reaching the target advances the level after the current cascade; total score carries over, level progress resets, and the same board remains. Best score is persisted in the SDL preference directory. The game uses procedural faceted gems, additive glow, particles, combo multipliers, screen shake and scalable geometry. No Python required. Optional artwork: place pelitausta_2.png and gemfall2_logo.png in the project root or assets/ directory. The board artwork is drawn behind the 8x8 grid, and the finished sequel logo is drawn as-is. Missing images use procedural fallback artwork. Set GEMFALL_FONT to a TTF path if needed.
 
 This is an initial implementation, not a feature-complete port: original assets/audio, shader bloom, packaging and Windows testing remain future work.
 
