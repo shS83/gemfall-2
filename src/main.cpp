@@ -1,5 +1,6 @@
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
+#include <SDL3_image/SDL_image.h>
 #include "board.hpp"
 #include <cmath>
 #include <string>
@@ -23,6 +24,14 @@ struct Game{
  Board b{};Mask marked{};std::vector<Particle> particles;std::vector<Drop> drops;
  Phase phase=Phase::Begin;int cursor=0,selected=-1,a=-1,z=-1,score=0,best=0,chain=0;float timer=30,elapsed=0,phaseTime=0,shake=0;bool running=true,full=false;
  std::filesystem::path save;
+ SDL_Texture* boardArt{};
+ SDL_Texture* logoArt{};
+ SDL_Texture* loadArt(const char* name){
+  std::filesystem::path base=SDL_GetBasePath()?SDL_GetBasePath():".";
+  for(const auto& dir: {std::filesystem::path("."),std::filesystem::path("assets"),base,base/"assets",base.parent_path(),base.parent_path()/"assets",std::filesystem::path(GEMFALL_SOURCE_DIR),std::filesystem::path(GEMFALL_SOURCE_DIR)/"assets"}){
+   auto path=dir/name; if(std::filesystem::exists(path)){if(auto* t=IMG_LoadTexture(ren,path.string().c_str())){SDL_SetTextureScaleMode(t,SDL_SCALEMODE_LINEAR);return t;}std::cerr<<path<<": "<<SDL_GetError()<<"\n";}
+  }return nullptr;
+ }
  float rnd(){return float(rng()%10000)/10000.f;}
  void color(RGB c,float alpha=1){SDL_SetRenderDrawColorFloat(ren,c.r,c.g,c.b,alpha);}
  void rect(float x,float y,float w,float h,RGB c,float alpha=1){color(c,alpha);SDL_FRect r{x,y,w,h};SDL_RenderFillRect(ren,&r);}
@@ -89,14 +98,18 @@ struct Game{
  void render(){
   color({.025f,.017f,.065f});SDL_RenderClear(ren);
   for(int i=0;i<96;++i){float x=float((i*137)%1024),y=std::fmod(float(i*83)+elapsed*(3+i%5),H);float a=.13f+.1f*std::sin(elapsed+i);rect(x,y,2,2,{.55f,.42f,1},a);}
-  text("G E M F A L L   2",W/2,24,62,{.86f,.62f,1},true);
+  if(logoArt){float w,h;SDL_GetTextureSize(logoArt,&w,&h);float k=std::min(620.f/w,110.f/h);SDL_FRect dst{W/2-(w*k+64)/2,12,w*k,h*k};SDL_RenderTexture(ren,logoArt,nullptr,&dst);text("2",dst.x+dst.w+8,18,88,{.86f,.62f,1});}
+  else text("G E M F A L L   2",W/2,24,62,{.86f,.62f,1},true);
   text("TIME",34,175,25,{.7f,.65f,.9f});text(std::to_string(int(std::ceil(timer))),34,210,48,{.4f,.9f,1});
   text("SCORE",34,300,25,{.7f,.65f,.9f});text(std::to_string(score),34,335,48);
   text("BEST",34,425,25,{.7f,.65f,.9f});text(std::to_string(best),34,460,34);
   rect(34,270,156,6,{.15f,.12f,.25f});rect(34,270,156*timer/30,6,{.3f,.8f,1});
   float off=std::sin(elapsed*100)*shake;
+  if(boardArt){SDL_FRect dst{BX+off,BY,N*S,N*S};SDL_RenderTexture(ren,boardArt,nullptr,&dst);}
+  else {
   rect(BX-9+off,BY-9,N*S+18,N*S+18,{.20f,.09f,.35f},.8f);
   for(int i=0;i<N*N;++i){float x=gx(i)+off,y=gy(i);rect(x-S/2+1,y-S/2+1,S-2,S-2,{.07f,.06f,.15f});outline(x-S/2+1,y-S/2+1,S-2,S-2,{.22f,.13f,.37f},.8f);}
+  }
   for(int i=0;i<N*N;++i){float x=gx(i)+off,y=gy(i),scale=1,alpha=1;
    if((phase==Phase::Swap||phase==Phase::Undo)&&(i==a||i==z)){int j=i==a?z:a;float t=std::clamp(phaseTime/.17f,0.f,1.f);t=t*t*(3-2*t);x+=(gx(j)-gx(i))*t;y+=(gy(j)-gy(i))*t;}
    if(phase==Phase::Pop&&marked[i]){float t=std::clamp(phaseTime/.18f,0.f,1.f);scale=1+t*.3f;alpha=1-t;}
@@ -124,7 +137,11 @@ int main(){
  for(auto path:{custom,"/usr/share/fonts/TTF/DejaVuSans-Bold.ttf","/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf","/usr/share/fonts/TTF/LiberationSans-Bold.ttf"})if(path&&(g.font=TTF_OpenFont(path,96)))break;
  if(!g.font){std::cerr<<"No font found. Set GEMFALL_FONT to a TTF file.\n";SDL_DestroyRenderer(g.ren);SDL_DestroyWindow(g.win);TTF_Quit();SDL_Quit();return 1;}
  if(char* p=SDL_GetPrefPath("shS","Gemfall2")){g.save=std::filesystem::path(p)/"best.txt";SDL_free(p);}else g.save="best.txt";
+ g.boardArt=g.loadArt("pelitausta_2.png");
+ g.logoArt=g.loadArt("gemfall_logo.png");
+ if(!g.boardArt)std::cerr<<"pelitausta_2.png not found; using fallback board.\n";
  std::ifstream(g.save)>>g.best;g.start();auto last=SDL_GetTicksNS();
  while(g.running){auto now=SDL_GetTicksNS();float dt=std::min(.05f,float(now-last)/1e9f);last=now;g.events();g.update(dt);g.render();}
+ if(g.boardArt)SDL_DestroyTexture(g.boardArt);if(g.logoArt)SDL_DestroyTexture(g.logoArt);
  for(auto& [k,v]:g.textcache)SDL_DestroyTexture(v);TTF_CloseFont(g.font);SDL_DestroyRenderer(g.ren);SDL_DestroyWindow(g.win);TTF_Quit();SDL_Quit();
 }
