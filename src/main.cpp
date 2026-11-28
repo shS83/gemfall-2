@@ -10,6 +10,8 @@
 #include <iostream>
 #include <unordered_map>
 #include <cstdint>
+#include <iomanip>
+#include <vector>
 using namespace gf;
 constexpr float W=1024,H=768,S=68,BX=240,BY=174;
 constexpr float PI=3.14159265f;
@@ -17,20 +19,35 @@ struct RGB{float r,g,b;};
 constexpr RGB palette[]={{.72f,.76f,.85f},{.66f,.18f,1},{1,.89f,.15f},{1,.48f,.08f},{1,.12f,.29f},{.18f,.39f,1},{.12f,.93f,1},{.19f,1,.43f}};
 struct Particle{float x,y,vx,vy,life,maxlife,size,angle,spin;int type;};
 struct Drop{int index;float from;};
-enum class Phase{Begin,Idle,Swap,Undo,Pop,Fall,Over};
+enum class Phase{Begin,Idle,Swap,Undo,Pop,Fall,NameEntry,Over};
 struct Game{
  SDL_Window* win{};SDL_Renderer* ren{};TTF_Font* font{};std::mt19937 rng{std::random_device{}()};
  std::unordered_map<std::string,SDL_Texture*> textcache;
  Board b{};Mask marked{};std::vector<Particle> particles;std::vector<Drop> drops;
  Phase phase=Phase::Begin;int cursor=0,selected=-1,a=-1,z=-1,score=0,best=0,chain=0;float timer=30,elapsed=0,phaseTime=0,shake=0;bool running=true,full=false;
  std::filesystem::path save;
+ struct Record {std::string name; int points;};
+ std::vector<Record> records;
+ std::string playerName;
+ void sortRecords(){std::stable_sort(records.begin(),records.end(),[](const auto& a,const auto& b){return a.points>b.points;});if(records.size()>10)records.resize(10);if(!records.empty())best=std::max(best,records.front().points);}
+ void loadRecords(){std::ifstream in(save.parent_path()/"highscores.txt");Record rec;while(in>>std::quoted(rec.name)>>rec.points){if(!rec.name.empty()&&rec.points>=0)records.push_back(rec);}sortRecords();}
+ void submitName(){if(playerName.empty())return;records.push_back({playerName,score});sortRecords();std::ofstream out(save.parent_path()/"highscores.txt");for(const auto& rec:records)out<<std::quoted(rec.name)<<' '<<rec.points<<'\n';if(!out)std::cerr<<"Could not save highscores\n";SDL_StopTextInput(win);state(Phase::Over);}
+ void eraseName(){if(playerName.empty())return;auto i=playerName.size()-1;while(i>0&&(static_cast<unsigned char>(playerName[i])&0xc0)==0x80)--i;playerName.resize(i);}
  SDL_Texture* boardArt{};
  SDL_Texture* logoArt{};
  SDL_Texture* loadArt(const char* name){
-  std::filesystem::path base=SDL_GetBasePath()?SDL_GetBasePath():".";
-  for(const auto& dir: {std::filesystem::path("."),std::filesystem::path("assets"),base,base/"assets",base.parent_path(),base.parent_path()/"assets",std::filesystem::path(GEMFALL_SOURCE_DIR),std::filesystem::path(GEMFALL_SOURCE_DIR)/"assets"}){
-   auto path=dir/name; if(std::filesystem::exists(path)){if(auto* t=IMG_LoadTexture(ren,path.string().c_str())){SDL_SetTextureScaleMode(t,SDL_SCALEMODE_LINEAR);return t;}std::cerr<<path<<": "<<SDL_GetError()<<"\n";}
-  }return nullptr;
+  namespace fs=std::filesystem;
+  std::vector<fs::path> roots;
+  if(const char* p=std::getenv("GEMFALL_ASSET_DIR"))roots.emplace_back(p);
+  roots.emplace_back(GEMFALL_SOURCE_DIR);roots.push_back(fs::current_path());
+  if(const char* p=SDL_GetBasePath()){auto dir=fs::path(p).lexically_normal();if(dir.filename().empty())dir=dir.parent_path();for(int i=0;i<5&&!dir.empty();++i){roots.push_back(dir);auto parent=dir.parent_path();if(parent==dir)break;dir=parent;}}
+  for(const auto& root:roots)for(const auto& dir:{root,root/"assets"}){
+   auto path=fs::absolute(dir/name).lexically_normal();std::cerr<<"[assets] trying "<<path<<'\n';
+   if(!fs::is_regular_file(path))continue;
+   if(auto* t=IMG_LoadTexture(ren,path.string().c_str())){SDL_SetTextureScaleMode(t,SDL_SCALEMODE_LINEAR);SDL_SetTextureBlendMode(t,SDL_BLENDMODE_BLEND);float w=0,h=0;SDL_GetTextureSize(t,&w,&h);std::cerr<<"[assets] loaded "<<path<<" ("<<w<<" x "<<h<<")\n";return t;}
+   std::cerr<<"[assets] PNG load failed: "<<SDL_GetError()<<'\n';
+  }
+  std::cerr<<"[assets] ERROR: "<<name<<" not loaded. Set GEMFALL_ASSET_DIR.\n";return nullptr;
  }
  float rnd(){return float(rng()%10000)/10000.f;}
  void color(RGB c,float alpha=1){SDL_SetRenderDrawColorFloat(ren,c.r,c.g,c.b,alpha);}
@@ -66,7 +83,7 @@ struct Game{
  void burst(int i){int t=b[i];for(int k=0;k<65;++k){float ang=rnd()*2*PI,v=45+rnd()*310,l=.25f+rnd()*.8f;particles.push_back({gx(i),gy(i),std::cos(ang)*v,std::sin(ang)*v,l,l,2+rnd()*5,ang,(rnd()-.5f)*14,t});}}
  void state(Phase p){phase=p;phaseTime=0;}
  void start(){b=fresh(rng);particles.clear();drops.clear();marked={};cursor=0;selected=a=z=-1;score=chain=0;timer=30;shake=0;state(Phase::Begin);}
- void finish(){best=std::max(best,score);std::ofstream(save)<<best;selected=-1;state(Phase::Over);}
+ void finish(){best=std::max(best,score);std::ofstream(save)<<best;selected=-1;playerName.clear();if(score>0&&(records.size()<10||score>records.back().points)){state(Phase::NameEntry);SDL_StartTextInput(win);}else state(Phase::Over);}
  void check(){marked=matches(b);if(any(marked)){++chain;for(int i=0;i<N*N;++i)if(marked[i]){burst(i);score+=chain;}shake=std::min(7.f,2.f+chain);state(Phase::Pop);}else{if(!has_move(b))b=fresh(rng);chain=0;state(Phase::Idle);}}
  void collapse(){
   drops.clear();for(int x=0;x<N;++x){int write=N-1;for(int y=N-1;y>=0;--y){int i=y*N+x;if(marked[i])continue;int j=write*N+x;b[j]=b[i];if(write!=y)drops.push_back({j,gy(i)});--write;}
@@ -75,7 +92,9 @@ struct Game{
  }
  void select(){if(phase!=Phase::Idle)return;if(selected<0){selected=cursor;return;}if(selected==cursor){selected=-1;return;}if(!adjacent(selected,cursor)){selected=cursor;return;}a=selected;z=cursor;selected=-1;state(Phase::Swap);}
  void events(){SDL_Event e;while(SDL_PollEvent(&e)){if(e.type==SDL_EVENT_QUIT)running=false;
+  if(e.type==SDL_EVENT_TEXT_INPUT&&phase==Phase::NameEntry){std::string next=e.text.text;if(playerName.size()+next.size()<=40)playerName+=next;continue;}
   if(e.type==SDL_EVENT_KEY_DOWN&&!e.key.repeat){auto k=e.key.key;if(k==SDLK_ESCAPE)running=false;if(k==SDLK_F11){if(SDL_SetWindowFullscreen(win,!full))full=!full;}
+   if(phase==Phase::NameEntry){if(k==SDLK_BACKSPACE)eraseName();else if(k==SDLK_RETURN)submitName();continue;}
    if(phase==Phase::Over&&(k==SDLK_SPACE||k==SDLK_RETURN)){start();continue;}
    if(phase!=Phase::Idle)continue;
    if(k==SDLK_LEFT&&cursor%N>0)--cursor;if(k==SDLK_RIGHT&&cursor%N<N-1)++cursor;
@@ -87,7 +106,7 @@ struct Game{
   for(auto& p:particles){p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=280*dt;p.angle+=p.spin*dt;}
   std::erase_if(particles,[](auto& p){return p.life<=0;});
   if(phase==Phase::Begin){if(phaseTime>=1.1f)state(Phase::Idle);return;}
-  if(phase==Phase::Over)return;
+  if(phase==Phase::Over||phase==Phase::NameEntry)return;
   timer=std::max(0.f,timer-dt);
   if(phase==Phase::Swap&&phaseTime>=.17f){bool ok=valid(b,a,z);std::swap(b[a],b[z]);if(ok)check();else state(Phase::Undo);}
   else if(phase==Phase::Undo&&phaseTime>=.17f){std::swap(b[a],b[z]);state(Phase::Idle);}
@@ -122,12 +141,29 @@ struct Game{
   SDL_SetRenderDrawBlendMode(ren,SDL_BLENDMODE_BLEND);
   if(chain>1)text("COMBO x"+std::to_string(chain),W/2,112,38,{1,.75f,.25f},true);
   text("ARROWS / SPACE  |  MOUSE  |  F11",W/2,730,20,{.65f,.6f,.85f},true);
-  if(phase==Phase::Begin||phase==Phase::Over){rect(0,0,W,H,{.015f,.01f,.04f},.76f);if(phase==Phase::Begin)text("BEGIN",W/2,320,100,{.6f,.9f,1},true);else{text("TIME UP",W/2,210,84,{1,.4f,.7f},true);text("SCORE  "+std::to_string(score),W/2,330,50,{1,1,1},true);text("BEST  "+std::to_string(best),W/2,400,40,{.8f,.7f,1},true);text("SPACE / ENTER  -  NEW GAME",W/2,510,28,{1,1,1},true);}}
+  if(phase==Phase::Begin||phase==Phase::Over||phase==Phase::NameEntry){
+   rect(0,0,W,H,{.015f,.01f,.04f},.88f);
+   if(phase==Phase::Begin)text("BEGIN",W/2,320,100,{.6f,.9f,1},true);
+   else if(phase==Phase::NameEntry){
+    text("NEW HIGH SCORE!",W/2,140,64,{1,.75f,.3f},true);
+    text("SCORE  "+std::to_string(score),W/2,245,48,{1,1,1},true);
+    text("Enter your name",W/2,340,32,{.8f,.7f,1},true);
+    rect(260,390,504,70,{.08f,.06f,.15f});outline(260,390,504,70,{.6f,.4f,1});
+    text(playerName+"_",W/2,405,36,{1,1,1},true);
+    text("ENTER  -  SAVE SCORE",W/2,510,25,{1,1,1},true);
+   }else{
+    text("HALL OF FAME",W/2,75,60,{.86f,.62f,1},true);
+    text("YOUR SCORE: "+std::to_string(score),W/2,150,30,{1,.75f,.3f},true);
+    for(int i=0;i<10;++i){float y=210+i*39;bool exists=i<int(records.size());text(std::to_string(i+1)+".",245,y,27,{.65f,.6f,.85f});text(exists?records[i].name:"---",310,y,27);text(exists?std::to_string(records[i].points):"---",720,y,27,{.5f,.9f,1});}
+    text("SPACE / ENTER  -  NEW GAME",W/2,650,28,{1,1,1},true);
+   }
+  }
   SDL_RenderPresent(ren);
  }
 };
 int main(){
  if(!SDL_Init(SDL_INIT_VIDEO)){std::cerr<<SDL_GetError()<<'\n';return 1;}if(!TTF_Init()){std::cerr<<SDL_GetError()<<'\n';SDL_Quit();return 1;}
+ std::cerr<<"Gemfall 2 v0.1.2 - Hall of Fame\n";
  Game g;
  if(!SDL_CreateWindowAndRenderer("Gemfall 2",1280,960,SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY,&g.win,&g.ren)){std::cerr<<SDL_GetError()<<'\n';TTF_Quit();SDL_Quit();return 1;}
  SDL_SetRenderLogicalPresentation(g.ren,int(W),int(H),SDL_LOGICAL_PRESENTATION_LETTERBOX);
@@ -140,7 +176,7 @@ int main(){
  g.boardArt=g.loadArt("pelitausta_2.png");
  g.logoArt=g.loadArt("gemfall2_logo.png");
  if(!g.boardArt)std::cerr<<"pelitausta_2.png not found; using fallback board.\n";
- std::ifstream(g.save)>>g.best;g.start();auto last=SDL_GetTicksNS();
+ std::ifstream(g.save)>>g.best;g.loadRecords();g.start();auto last=SDL_GetTicksNS();
  while(g.running){auto now=SDL_GetTicksNS();float dt=std::min(.05f,float(now-last)/1e9f);last=now;g.events();g.update(dt);g.render();}
  if(g.boardArt)SDL_DestroyTexture(g.boardArt);if(g.logoArt)SDL_DestroyTexture(g.logoArt);
  for(auto& [k,v]:g.textcache)SDL_DestroyTexture(v);TTF_CloseFont(g.font);SDL_DestroyRenderer(g.ren);SDL_DestroyWindow(g.win);TTF_Quit();SDL_Quit();
