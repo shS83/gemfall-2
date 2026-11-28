@@ -84,15 +84,17 @@ inline std::vector<SDL_FPoint> silhouette(const Model& model,const Pose& pose){
  for(auto it=points.rbegin()+1;it!=points.rend();++it){while(hull.size()>lower&&turn(hull[hull.size()-2],hull.back(),*it)<=0)hull.pop_back();hull.push_back(*it);}
  if(!hull.empty())hull.pop_back();return hull;
 }
-inline void append(std::vector<SDL_Vertex>& out,const Model& model,const Pose& pose,SDL_FColor base,float alpha){
+inline void append(std::vector<SDL_Vertex>& out,const Model& model,const Pose& pose,SDL_FColor base,float alpha,bool clearCrystal=false){
  auto rotate=[&](V p){return pose.rotate(p);};
  auto project=[&](V p){return pose.project(p);};
  V light=norm({-.55f,-.65f,1.f}),light2=norm({.8f,.3f,.6f});
  auto sat=[](float v){return std::clamp(v,0.f,1.f);};
+ struct Tri{SDL_FPoint a,b,c;SDL_FColor color;float depth;};
+ std::vector<Tri> triangles;triangles.reserve(model.faces.size());
  for(const auto& f:model.faces){
   V a=rotate(f.a),b=rotate(f.b),c=rotate(f.c),n=norm(cross(b-a,c-a));
   V mid=(a+b+c)*(1.f/3),view=norm(V{0,0,3.8f}-mid);
-  float facing=dot(n,view);if(facing<=0)continue;
+  float facing=dot(n,view);bool back=facing<0;if(back)n=n*(-1.f);facing=std::abs(facing);
   float diffuse=std::max(0.f,dot(n,light));
   float spec=std::pow(std::max(0.f,dot(n,norm(light+view))),34.f);
   float spec2=std::pow(std::max(0.f,dot(n,norm(light2+view))),17.f);
@@ -102,8 +104,13 @@ inline void append(std::vector<SDL_Vertex>& out,const Model& model,const Pose& p
   float fresnel=std::pow(1-sat(facing),3.f);
   float brightness=.24f+.77f*diffuse+.15f*std::max(0.f,dot(n,light2));
   float sparkle=.9f*spec+.32f*spec2;
-  SDL_FColor color{sat(base.r*brightness+sparkle+strip*.30f+fresnel*.14f),sat(base.g*brightness+sparkle+strip*.47f+fresnel*.23f),sat(base.b*brightness+sparkle+strip*.69f+fresnel*.38f),alpha};
-  out.push_back({project(a),color,{}});out.push_back({project(b),color,{}});out.push_back({project(c),color,{}});
+  // Red and cyan: lower body opacity, retain sharp surface reflections.
+  const float bodyOpacity=clearCrystal?(back?.15f:.26f):(back?.24f:.40f);
+  float opacity=std::min(alpha,alpha*(bodyOpacity+.24f*fresnel+.30f*spec));
+  SDL_FColor color{sat(base.r*brightness+sparkle+strip*.30f+fresnel*.14f),sat(base.g*brightness+sparkle+strip*.47f+fresnel*.23f),sat(base.b*brightness+sparkle+strip*.69f+fresnel*.38f),opacity};
+  triangles.push_back({project(a),project(b),project(c),color,mid.z});
  }
+ std::sort(triangles.begin(),triangles.end(),[](const auto& a,const auto& b){return a.depth<b.depth;});
+ for(const auto& t:triangles){out.push_back({t.a,t.color,{}});out.push_back({t.b,t.color,{}});out.push_back({t.c,t.color,{}});}
 }
 }

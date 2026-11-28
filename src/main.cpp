@@ -2,6 +2,7 @@
 #include <SDL3_ttf/SDL_ttf.h>
 #include <SDL3_image/SDL_image.h>
 #include "board.hpp"
+#include "audio.hpp"
 #include "crystal_mesh.hpp"
 #include "fluid_effect.hpp"
 #include <cmath>
@@ -42,6 +43,7 @@ struct Game{
  SDL_Texture* softGlow{};
  float meteorDelay=3.0f;
  std::vector<SDL_Vertex> fxVertices;
+ Audio audio;
  std::vector<SDL_Vertex> gemVertices;
  crystal::Pool gemModels;
  std::array<crystal::GemStyle,N*N> gemStyles;
@@ -166,9 +168,10 @@ struct Game{
  void gem(int t,float x,float y,float scale=1,float alpha=1,int index=0){
   if(t<0)return;
   RGB c=palette[t];float radius=S*.37f*scale;
-  glow(x,y,radius*1.65f,radius*1.65f,c,.32f*alpha,SDL_BLENDMODE_ADD);
+  const bool clearCrystal=(t==4 || t==6); // red / cyan
+  glow(x,y,radius*1.65f,radius*1.65f,c,(clearCrystal?.20f:.32f)*alpha,SDL_BLENDMODE_ADD);
   const auto& style=gemStyles[index];
-  crystal::append(gemVertices,gemModels[style.modelIndex],crystal::Pose(x,y,radius,elapsed,style),{c.r,c.g,c.b,1},alpha);
+  crystal::append(gemVertices,gemModels[style.modelIndex],crystal::Pose(x,y,radius,elapsed,style),{c.r,c.g,c.b,1},alpha,clearCrystal);
  }
  float gx(int i){return BX+(i%N+.5f)*S;}float gy(int i){return BY+(i/N+.5f)*S;}
  void burst(int i){
@@ -184,13 +187,13 @@ struct Game{
  void state(Phase p){phase=p;phaseTime=0;}
  void start(){freshBoard();particles.clear();fluid.clear();drops.clear();marked={};cursor=0;selected=a=z=-1;score=chain=levelScore=0;level=1;timer=roundTime;shake=0;state(Phase::Begin);}
  void finish(){best=std::max(best,score);std::ofstream(save)<<best;selected=-1;playerName.clear();if(score>0&&(records.size()<10||score>records.back().points)){state(Phase::NameEntry);SDL_StartTextInput(win);}else state(Phase::Over);}
- void check(){marked=matches(b);if(any(marked)){++chain;for(int i=0;i<N*N;++i)if(marked[i]){burst(i);score+=chain;levelScore+=chain;}shake=std::min(7.f,2.f+chain);state(Phase::Pop);}else{if(!has_move(b))freshBoard();chain=0;state(Phase::Idle);}}
+ void check(){marked=matches(b);if(any(marked)){++chain;audio.playMatch();for(int i=0;i<N*N;++i)if(marked[i]){burst(i);score+=chain;levelScore+=chain;}shake=std::min(7.f,2.f+chain);state(Phase::Pop);}else{if(!has_move(b))freshBoard();chain=0;state(Phase::Idle);}}
  void collapse(){
   drops.clear();for(int x=0;x<N;++x){int write=N-1;for(int y=N-1;y>=0;--y){int i=y*N+x;if(marked[i])continue;int j=write*N+x;b[j]=b[i];gemStyles[j]=gemStyles[i];if(write!=y)drops.push_back({j,gy(i)});--write;}
    int count=write+1;for(int y=write;y>=0;--y){int j=y*N+x;b[j]=int(rng()%Types);gemStyles[j]=crystal::makeStyle(rng);drops.push_back({j,gy(j)-count*S});}}
   marked={};state(Phase::Fall);
  }
- void select(){if(phase!=Phase::Idle)return;if(selected<0){selected=cursor;return;}if(selected==cursor){selected=-1;return;}if(!adjacent(selected,cursor)){selected=cursor;return;}a=selected;z=cursor;selected=-1;state(Phase::Swap);}
+ void select(){if(phase!=Phase::Idle)return;if(selected<0){selected=cursor;return;}if(selected==cursor){selected=-1;return;}if(!adjacent(selected,cursor)){selected=cursor;return;}a=selected;z=cursor;selected=-1;audio.playMove();state(Phase::Swap);}
  void events(){SDL_Event e;while(SDL_PollEvent(&e)){if(e.type==SDL_EVENT_QUIT)running=false;
   if(e.type==SDL_EVENT_TEXT_INPUT&&phase==Phase::NameEntry){std::string next=e.text.text;if(playerName.size()+next.size()<=40)playerName+=next;continue;}
   if(e.type==SDL_EVENT_KEY_DOWN&&!e.key.repeat){auto k=e.key.key;if(k==SDLK_ESCAPE)running=false;if(k==SDLK_F11){if(SDL_SetWindowFullscreen(win,!full))full=!full;}
@@ -274,7 +277,7 @@ struct Game{
 };
 int main(){
  if(!SDL_Init(SDL_INIT_VIDEO)){std::cerr<<SDL_GetError()<<'\n';return 1;}if(!TTF_Init()){std::cerr<<SDL_GetError()<<'\n';SDL_Quit();return 1;}
- std::cerr<<"Gemfall 2 v0.1.8 - Crystal Forms\n";
+ std::cerr<<"Gemfall 2 v0.1.9 - Crystal Resonance\n";
  Game g;
  if(!SDL_CreateWindowAndRenderer("Gemfall 2",1280,960,SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY,&g.win,&g.ren)){std::cerr<<SDL_GetError()<<'\n';TTF_Quit();SDL_Quit();return 1;}
  SDL_SetRenderLogicalPresentation(g.ren,int(W),int(H),SDL_LOGICAL_PRESENTATION_LETTERBOX);
@@ -285,11 +288,13 @@ int main(){
  if(!g.font){std::cerr<<"No font found. Set GEMFALL_FONT to a TTF file.\n";SDL_DestroyRenderer(g.ren);SDL_DestroyWindow(g.win);TTF_Quit();SDL_Quit();return 1;}
  if(char* p=SDL_GetPrefPath("shS","Gemfall2")){g.save=std::filesystem::path(p)/"best.txt";SDL_free(p);}else g.save="best.txt";
  g.initEffects();
+ g.audio.init();
  g.boardArt=g.loadArt("pelitausta_2.png");
  g.logoArt=g.loadArt("gemfall2_logo.png");
  if(!g.boardArt)std::cerr<<"pelitausta_2.png not found; using fallback board.\n";
  std::ifstream(g.save)>>g.best;g.loadRecords();g.start();auto last=SDL_GetTicksNS();
- while(g.running){auto now=SDL_GetTicksNS();float dt=std::min(.05f,float(now-last)/1e9f);last=now;g.events();g.update(dt);g.render();}
+ while(g.running){auto now=SDL_GetTicksNS();float dt=std::min(.05f,float(now-last)/1e9f);last=now;g.events();g.audio.update();g.update(dt);g.render();}
+ g.audio.destroy();
  g.fluid.destroy();
  if(g.softGlow)SDL_DestroyTexture(g.softGlow);
  if(g.boardArt)SDL_DestroyTexture(g.boardArt);if(g.logoArt)SDL_DestroyTexture(g.logoArt);
