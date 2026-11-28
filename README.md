@@ -20,3 +20,5 @@ Hall of Fame: qualifying positive scores prompt for a name; Enter saves it, then
 Fluid Fire: adapted the CPU pressure-projection, vorticity, bilinear advection and combustion solver from shS83/Smoke/fire_smoke_cpp v1.2. A circular one-shot heat/fuel pulse replaces continuous emission; the shared 192x144 field is composited via an SDL3 streaming RGBA texture. The original OpenGL shader is not used; its palette and density lighting are adapted to CPU compositing. No additional libraries required.
 
 Fluid Fire tuning v0.1.6: finite fuel pulse strengthened; combustion slowed and heat/smoke decay defined in seconds. Increased smoke visibility and softened final fade. No continuous emission.
+
+Crystal Mesh v0.1.7: round brilliant-style 3D geometry with crown, table, girdle and pavilion, animated orientation, perspective projection, face normals, specular lights and an analytic environment reflection. CPU transforms and SDL3 GPU triangle rasterization, no Python/ModernGL dependency. This is not a custom OpenGL shader or a live scene reflection. Fragment angular speed increased 20% without changing travel speed or fluid effects.

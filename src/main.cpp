@@ -2,6 +2,7 @@
 #include <SDL3_ttf/SDL_ttf.h>
 #include <SDL3_image/SDL_image.h>
 #include "board.hpp"
+#include "crystal_mesh.hpp"
 #include "fluid_effect.hpp"
 #include <cmath>
 #include <string>
@@ -41,10 +42,11 @@ struct Game{
  SDL_Texture* softGlow{};
  float meteorDelay=3.0f;
  std::vector<SDL_Vertex> fxVertices;
+ std::vector<SDL_Vertex> gemVertices;
  void initEffects(){
   stars.reserve(300);particles.reserve(16000);
   if(!fluid.init(ren))std::cerr<<"Fluid texture unavailable: "<<SDL_GetError()<<'\n';
-  fxVertices.reserve(100000);
+  fxVertices.reserve(100000);gemVertices.reserve(30000);
   for(int i=0;i<300;++i)stars.push_back({rnd()*W,rnd()*H,.45f+rnd()*1.25f,.18f+rnd()*.65f,rnd()*2*PI,.4f+rnd()*2.2f});
   constexpr int n=128;
   SDL_Surface* surface=SDL_CreateSurface(n,n,SDL_PIXELFORMAT_RGBA32);
@@ -157,25 +159,11 @@ struct Game{
   float tw,th;SDL_GetTextureSize(t,&tw,&th);float w=tw*size/th;
   SDL_SetTextureColorModFloat(t,c.r,c.g,c.b);SDL_FRect dst{x-(center?w/2:0),y,w,size};SDL_RenderTexture(ren,t,nullptr,&dst);
  }
- void gem(int t,float x,float y,float scale=1,float alpha=1){
-  if(t<0)return;RGB c=palette[t];float r=S*.37f*scale;
-  SDL_SetRenderDrawBlendMode(ren,SDL_BLENDMODE_ADD);
-  for(int k=3;k>0;--k){float q=r+k*2;for(int i=0;i<16;++i){float a=2*PI*i/16,b=2*PI*(i+1)/16;triangle({x,y},{x+q*std::cos(a),y+q*std::sin(a)},{x+q*std::cos(b),y+q*std::sin(b)},c,.025f*alpha);}}
-  SDL_SetRenderDrawBlendMode(ren,SDL_BLENDMODE_BLEND);
-  auto shade=[&](float f){return RGB{std::min(1.f,c.r*f),std::min(1.f,c.g*f),std::min(1.f,c.b*f)};};
-  constexpr int facets=16;
-  SDL_FPoint outer[facets],inner[facets];
-  for(int i=0;i<facets;++i){float a=2*PI*i/facets-PI/2;outer[i]={x+std::cos(a)*r,y+std::sin(a)*r};inner[i]={x+std::cos(a)*r*.60f,y+std::sin(a)*r*.60f};}
-  for(int i=0;i<facets;++i){int j=(i+1)%facets;float a=2*PI*(i+.5f)/facets-PI/2;float light=.83f+.42f*std::cos(a+2.25f);float f=light*(i%2?.83f:1.15f);
-   triangle(outer[i],outer[j],inner[j],shade(f),alpha);
-   triangle(outer[i],inner[j],inner[i],shade(f*.83f),alpha);
-   triangle(inner[i],inner[j],{x,y},shade(.95f+.22f*std::cos(a+2.25f)),alpha);
-  }
-  // Cool reflected light and a white specular glint on the polished crown.
-  triangle({x-r*.48f,y-r*.30f},{x+r*.05f,y-r*.55f},{x+r*.38f,y-r*.30f},{.75f,.91f,1},.38f*alpha);
-  triangle({x-r*.45f,y-r*.33f},{x-r*.15f,y-r*.47f},{x-r*.24f,y-r*.20f},{1,1,1},.85f*alpha);
-  triangle({x-r*.35f,y+r*.42f},{x+r*.40f,y+r*.38f},{x+r*.10f,y+r*.56f},{.22f,.72f,1},.25f*alpha);
-  color(shade(1.35f),alpha);SDL_FPoint rim[facets+1];for(int i=0;i<facets;++i)rim[i]=outer[i];rim[facets]=outer[0];SDL_RenderLines(ren,rim,facets+1);
+ void gem(int t,float x,float y,float scale=1,float alpha=1,int index=0){
+  if(t<0)return;
+  RGB c=palette[t];float radius=S*.37f*scale;
+  glow(x,y,radius*1.65f,radius*1.65f,c,.32f*alpha,SDL_BLENDMODE_ADD);
+  crystal::append(gemVertices,x,y,radius,elapsed,index,{c.r,c.g,c.b,1},alpha);
  }
  float gx(int i){return BX+(i%N+.5f)*S;}float gy(int i){return BY+(i/N+.5f)*S;}
  void burst(int i){
@@ -183,7 +171,7 @@ struct Game{
   fluid.ignite(x,y,S*.37f);
   for(int k=0;k<180&&particles.size()<16000;++k){
    float ang=rnd()*2*PI,v=65+rnd()*275,l=.55f+rnd()*1.05f;
-   particles.push_back({x,y,std::cos(ang)*v,std::sin(ang)*v-30,l,l,1+rnd()*4.5f,ang,(rnd()-.5f)*18,t});
+   particles.push_back({x,y,std::cos(ang)*v,std::sin(ang)*v-30,l,l,1+rnd()*4.5f,ang,(rnd()-.5f)*21.6f,t});
   }
 
  }
@@ -247,8 +235,10 @@ struct Game{
    if((phase==Phase::Swap||phase==Phase::Undo)&&(i==a||i==z)){int j=i==a?z:a;float t=std::clamp(phaseTime/.17f,0.f,1.f);t=t*t*(3-2*t);x+=(gx(j)-gx(i))*t;y+=(gy(j)-gy(i))*t;}
    if(phase==Phase::Pop&&marked[i]){float t=std::clamp(phaseTime/.18f,0.f,1.f);scale=1+t*.3f;alpha=1-t;}
    if(phase==Phase::Fall){for(auto& d:drops)if(d.index==i){float t=std::clamp(phaseTime/.27f,0.f,1.f);y=d.from+(y-d.from)*t*t;break;}}
-   if(y>=BY)gem(b[i],x,y,scale,alpha);
+   if(y>=BY)gem(b[i],x,y,scale,alpha,i);
   }
+  SDL_SetRenderDrawBlendMode(ren,SDL_BLENDMODE_BLEND);
+  if(!gemVertices.empty()){SDL_RenderGeometry(ren,nullptr,gemVertices.data(),int(gemVertices.size()),nullptr,0);gemVertices.clear();}
   if(phase==Phase::Idle){outline(gx(cursor)-S/2+3,gy(cursor)-S/2+3,S-6,S-6,{1,1,1},.7f+.3f*std::sin(elapsed*8));if(selected>=0)outline(gx(selected)-S/2+5,gy(selected)-S/2+5,S-10,S-10,{1,.3f,.65f});}
   drawEffects();
   if(chain>1)text("COMBO x"+std::to_string(chain),W/2,112,38,{1,.75f,.25f},true);
@@ -278,7 +268,7 @@ struct Game{
 };
 int main(){
  if(!SDL_Init(SDL_INIT_VIDEO)){std::cerr<<SDL_GetError()<<'\n';return 1;}if(!TTF_Init()){std::cerr<<SDL_GetError()<<'\n';SDL_Quit();return 1;}
- std::cerr<<"Gemfall 2 v0.1.6 - Fluid Fire\n";
+ std::cerr<<"Gemfall 2 v0.1.7 - Crystal Mesh\n";
  Game g;
  if(!SDL_CreateWindowAndRenderer("Gemfall 2",1280,960,SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY,&g.win,&g.ren)){std::cerr<<SDL_GetError()<<'\n';TTF_Quit();SDL_Quit();return 1;}
  SDL_SetRenderLogicalPresentation(g.ren,int(W),int(H),SDL_LOGICAL_PRESENTATION_LETTERBOX);
