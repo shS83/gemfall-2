@@ -182,8 +182,8 @@ struct Game{
   int t=b[i];float x=gx(i),y=gy(i);
   fluid.ignite(x,y,S*.37f);
   for(int k=0;k<180&&particles.size()<16000;++k){
-   float ang=rnd()*2*PI,v=90+rnd()*410,l=.45f+rnd()*.95f;
-   particles.push_back({x,y,std::cos(ang)*v,std::sin(ang)*v-45,l,l,1+rnd()*4.5f,ang,(rnd()-.5f)*24,t});
+   float ang=rnd()*2*PI,v=65+rnd()*275,l=.55f+rnd()*1.05f;
+   particles.push_back({x,y,std::cos(ang)*v,std::sin(ang)*v-30,l,l,1+rnd()*4.5f,ang,(rnd()-.5f)*18,t});
   }
 
  }
@@ -209,7 +209,7 @@ struct Game{
   if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN&&e.button.button==SDL_BUTTON_LEFT&&phase==Phase::Idle){float x,y;if(SDL_RenderCoordinatesFromWindow(ren,e.button.x,e.button.y,&x,&y)&&x>=BX&&y>=BY&&x<BX+N*S&&y<BY+N*S){cursor=int((y-BY)/S)*N+int((x-BX)/S);select();}}
  }}
  void update(float dt){elapsed+=dt;phaseTime+=dt;shake=std::max(0.f,shake-dt*20);updateEffects(dt);
-  for(auto& p:particles){p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=280*dt;p.angle+=p.spin*dt;}
+  for(auto& p:particles){p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=180*dt;p.angle+=p.spin*dt;}
   std::erase_if(particles,[](auto& p){return p.life<=0;});
   if(phase==Phase::Begin){if(phaseTime>=1.1f)state(Phase::Idle);return;}
   if(phase==Phase::Over||phase==Phase::NameEntry)return;
