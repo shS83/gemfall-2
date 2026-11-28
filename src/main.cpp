@@ -13,7 +13,10 @@
 #include <iomanip>
 #include <vector>
 using namespace gf;
-constexpr float W=1024,H=768,S=68,BX=240,BY=174;
+constexpr float W=1024,H=768,ART_X=240,ART_Y=174,ART_SIZE=544;
+constexpr float BOARD_INSET=0.10f;
+constexpr float BX=ART_X+ART_SIZE*BOARD_INSET,BY=ART_Y+ART_SIZE*BOARD_INSET;
+constexpr float S=ART_SIZE*(1-2*BOARD_INSET)/N;
 constexpr float PI=3.14159265f;
 struct RGB{float r,g,b;};
 constexpr RGB palette[]={{.72f,.76f,.85f},{.66f,.18f,1},{1,.89f,.15f},{1,.48f,.08f},{1,.12f,.29f},{.18f,.39f,1},{.12f,.93f,1},{.19f,1,.43f}};
@@ -68,16 +71,24 @@ struct Game{
   SDL_SetTextureColorModFloat(t,c.r,c.g,c.b);SDL_FRect dst{x-(center?w/2:0),y,w,size};SDL_RenderTexture(ren,t,nullptr,&dst);
  }
  void gem(int t,float x,float y,float scale=1,float alpha=1){
-  if(t<0)return;RGB c=palette[t];float r=25*scale;
+  if(t<0)return;RGB c=palette[t];float r=S*.37f*scale;
   SDL_SetRenderDrawBlendMode(ren,SDL_BLENDMODE_ADD);
-  for(int k=4;k>0;--k){float q=r+k*3;triangle({x,y-q},{x+q,y},{x,y+q},c,.025f*alpha);triangle({x,y-q},{x,y+q},{x-q,y},c,.025f*alpha);}
+  for(int k=3;k>0;--k){float q=r+k*2;for(int i=0;i<16;++i){float a=2*PI*i/16,b=2*PI*(i+1)/16;triangle({x,y},{x+q*std::cos(a),y+q*std::sin(a)},{x+q*std::cos(b),y+q*std::sin(b)},c,.025f*alpha);}}
   SDL_SetRenderDrawBlendMode(ren,SDL_BLENDMODE_BLEND);
-  SDL_FPoint top{x,y-r},right{x+r,y},bottom{x,y+r},left{x-r,y},mid{x-4*scale,y-5*scale};
   auto shade=[&](float f){return RGB{std::min(1.f,c.r*f),std::min(1.f,c.g*f),std::min(1.f,c.b*f)};};
-  triangle(top,right,mid,shade(1.15f),alpha);triangle(right,bottom,mid,shade(.55f),alpha);
-  triangle(bottom,left,mid,shade(.82f),alpha);triangle(left,top,mid,shade(1.5f),alpha);
-  triangle({x-9*scale,y-12*scale},{x,y-19*scale},{x+4*scale,y-8*scale},{1,1,1},.75f*alpha);
-  color(shade(1.4f),alpha);SDL_FPoint points[]={top,right,bottom,left,top};SDL_RenderLines(ren,points,5);
+  constexpr int facets=16;
+  SDL_FPoint outer[facets],inner[facets];
+  for(int i=0;i<facets;++i){float a=2*PI*i/facets-PI/2;outer[i]={x+std::cos(a)*r,y+std::sin(a)*r};inner[i]={x+std::cos(a)*r*.60f,y+std::sin(a)*r*.60f};}
+  for(int i=0;i<facets;++i){int j=(i+1)%facets;float a=2*PI*(i+.5f)/facets-PI/2;float light=.83f+.42f*std::cos(a+2.25f);float f=light*(i%2?.83f:1.15f);
+   triangle(outer[i],outer[j],inner[j],shade(f),alpha);
+   triangle(outer[i],inner[j],inner[i],shade(f*.83f),alpha);
+   triangle(inner[i],inner[j],{x,y},shade(.95f+.22f*std::cos(a+2.25f)),alpha);
+  }
+  // Cool reflected light and a white specular glint on the polished crown.
+  triangle({x-r*.48f,y-r*.30f},{x+r*.05f,y-r*.55f},{x+r*.38f,y-r*.30f},{.75f,.91f,1},.38f*alpha);
+  triangle({x-r*.45f,y-r*.33f},{x-r*.15f,y-r*.47f},{x-r*.24f,y-r*.20f},{1,1,1},.85f*alpha);
+  triangle({x-r*.35f,y+r*.42f},{x+r*.40f,y+r*.38f},{x+r*.10f,y+r*.56f},{.22f,.72f,1},.25f*alpha);
+  color(shade(1.35f),alpha);SDL_FPoint rim[facets+1];for(int i=0;i<facets;++i)rim[i]=outer[i];rim[facets]=outer[0];SDL_RenderLines(ren,rim,facets+1);
  }
  float gx(int i){return BX+(i%N+.5f)*S;}float gy(int i){return BY+(i/N+.5f)*S;}
  void burst(int i){int t=b[i];for(int k=0;k<65;++k){float ang=rnd()*2*PI,v=45+rnd()*310,l=.25f+rnd()*.8f;particles.push_back({gx(i),gy(i),std::cos(ang)*v,std::sin(ang)*v,l,l,2+rnd()*5,ang,(rnd()-.5f)*14,t});}}
@@ -124,7 +135,7 @@ struct Game{
   text("BEST",34,425,25,{.7f,.65f,.9f});text(std::to_string(best),34,460,34);
   rect(34,270,156,6,{.15f,.12f,.25f});rect(34,270,156*timer/30,6,{.3f,.8f,1});
   float off=std::sin(elapsed*100)*shake;
-  if(boardArt){SDL_FRect dst{BX+off,BY,N*S,N*S};SDL_RenderTexture(ren,boardArt,nullptr,&dst);}
+  if(boardArt){SDL_FRect dst{ART_X+off,ART_Y,ART_SIZE,ART_SIZE};SDL_RenderTexture(ren,boardArt,nullptr,&dst);}
   else {
   rect(BX-9+off,BY-9,N*S+18,N*S+18,{.20f,.09f,.35f},.8f);
   for(int i=0;i<N*N;++i){float x=gx(i)+off,y=gy(i);rect(x-S/2+1,y-S/2+1,S-2,S-2,{.07f,.06f,.15f});outline(x-S/2+1,y-S/2+1,S-2,S-2,{.22f,.13f,.37f},.8f);}
@@ -135,7 +146,7 @@ struct Game{
    if(phase==Phase::Fall){for(auto& d:drops)if(d.index==i){float t=std::clamp(phaseTime/.27f,0.f,1.f);y=d.from+(y-d.from)*t*t;break;}}
    if(y>=BY)gem(b[i],x,y,scale,alpha);
   }
-  if(phase==Phase::Idle){outline(gx(cursor)-31,gy(cursor)-31,62,62,{1,1,1},.7f+.3f*std::sin(elapsed*8));if(selected>=0)outline(gx(selected)-29,gy(selected)-29,58,58,{1,.3f,.65f});}
+  if(phase==Phase::Idle){outline(gx(cursor)-S/2+3,gy(cursor)-S/2+3,S-6,S-6,{1,1,1},.7f+.3f*std::sin(elapsed*8));if(selected>=0)outline(gx(selected)-S/2+5,gy(selected)-S/2+5,S-10,S-10,{1,.3f,.65f});}
   SDL_SetRenderDrawBlendMode(ren,SDL_BLENDMODE_ADD);
   for(auto& p:particles){float l=p.life/p.maxlife,q=p.size*l;triangle({p.x+std::cos(p.angle)*q,p.y+std::sin(p.angle)*q},{p.x-q,p.y+q},{p.x+q,p.y+q},palette[p.type],l);}
   SDL_SetRenderDrawBlendMode(ren,SDL_BLENDMODE_BLEND);
