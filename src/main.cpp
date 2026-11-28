@@ -98,7 +98,7 @@ struct Game{
  void render(){
   color({.025f,.017f,.065f});SDL_RenderClear(ren);
   for(int i=0;i<96;++i){float x=float((i*137)%1024),y=std::fmod(float(i*83)+elapsed*(3+i%5),H);float a=.13f+.1f*std::sin(elapsed+i);rect(x,y,2,2,{.55f,.42f,1},a);}
-  if(logoArt){float w,h;SDL_GetTextureSize(logoArt,&w,&h);float k=std::min(620.f/w,110.f/h);SDL_FRect dst{W/2-(w*k+64)/2,12,w*k,h*k};SDL_RenderTexture(ren,logoArt,nullptr,&dst);text("2",dst.x+dst.w+8,18,88,{.86f,.62f,1});}
+  if(logoArt){float w,h;SDL_GetTextureSize(logoArt,&w,&h);float k=std::min(780.f/w,130.f/h);SDL_FRect dst{(W-w*k)/2,8,w*k,h*k};SDL_RenderTexture(ren,logoArt,nullptr,&dst);}
   else text("G E M F A L L   2",W/2,24,62,{.86f,.62f,1},true);
   text("TIME",34,175,25,{.7f,.65f,.9f});text(std::to_string(int(std::ceil(timer))),34,210,48,{.4f,.9f,1});
   text("SCORE",34,300,25,{.7f,.65f,.9f});text(std::to_string(score),34,335,48);
@@ -138,7 +138,7 @@ int main(){
  if(!g.font){std::cerr<<"No font found. Set GEMFALL_FONT to a TTF file.\n";SDL_DestroyRenderer(g.ren);SDL_DestroyWindow(g.win);TTF_Quit();SDL_Quit();return 1;}
  if(char* p=SDL_GetPrefPath("shS","Gemfall2")){g.save=std::filesystem::path(p)/"best.txt";SDL_free(p);}else g.save="best.txt";
  g.boardArt=g.loadArt("pelitausta_2.png");
- g.logoArt=g.loadArt("gemfall_logo.png");
+ g.logoArt=g.loadArt("gemfall2_logo.png");
  if(!g.boardArt)std::cerr<<"pelitausta_2.png not found; using fallback board.\n";
  std::ifstream(g.save)>>g.best;g.start();auto last=SDL_GetTicksNS();
  while(g.running){auto now=SDL_GetTicksNS();float dt=std::min(.05f,float(now-last)/1e9f);last=now;g.events();g.update(dt);g.render();}
