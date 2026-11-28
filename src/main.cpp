@@ -1,3 +1,4 @@
+#include <SDL3/SDL_main.h>
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
 #include <SDL3_image/SDL_image.h>
@@ -275,16 +276,44 @@ struct Game{
   SDL_RenderPresent(ren);
  }
 };
-int main(){
+int main(int argc, char* argv[]) {
  if(!SDL_Init(SDL_INIT_VIDEO)){std::cerr<<SDL_GetError()<<'\n';return 1;}if(!TTF_Init()){std::cerr<<SDL_GetError()<<'\n';SDL_Quit();return 1;}
- std::cerr<<"Gemfall 2 v0.1.9 - Crystal Resonance\n";
+ std::cerr<<"Gemfall 2 v0.4.5b - Crystal Resonance\n";
  Game g;
  if(!SDL_CreateWindowAndRenderer("Gemfall 2",1280,960,SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY,&g.win,&g.ren)){std::cerr<<SDL_GetError()<<'\n';TTF_Quit();SDL_Quit();return 1;}
  SDL_SetRenderLogicalPresentation(g.ren,int(W),int(H),SDL_LOGICAL_PRESENTATION_LETTERBOX);
  SDL_SetRenderDrawBlendMode(g.ren,SDL_BLENDMODE_BLEND);SDL_SetRenderVSync(g.ren,1);
  if(auto id=SDL_GetDisplayForWindow(g.win)){if(auto mode=SDL_GetCurrentDisplayMode(id)){float s=std::min(mode->w*.85f/W,mode->h*.85f/H);SDL_SetWindowSize(g.win,int(W*s),int(H*s));SDL_SetWindowPosition(g.win,SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED);}}
- const char* custom=std::getenv("GEMFALL_FONT");
- for(auto path:{custom,"/usr/share/fonts/TTF/DejaVuSans-Bold.ttf","/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf","/usr/share/fonts/TTF/LiberationSans-Bold.ttf"})if(path&&(g.font=TTF_OpenFont(path,96)))break;
+ namespace fs = std::filesystem;
+
+ std::vector<fs::path> fontPaths{
+     "assets/DejaVuSans-Bold.ttf",
+     "../assets/DejaVuSans-Bold.ttf"
+ };
+
+ if (const char* base = SDL_GetBasePath()) {
+     fontPaths.push_back(
+         fs::path(base) / "assets/DejaVuSans-Bold.ttf"
+     );
+
+     fontPaths.push_back(
+         fs::path(base) / "../assets/DejaVuSans-Bold.ttf"
+     );
+ }
+
+ #ifdef GEMFALL_SOURCE_DIR
+ fontPaths.push_back(
+     fs::path(GEMFALL_SOURCE_DIR) /
+     "assets/DejaVuSans-Bold.ttf"
+ );
+ #endif
+
+ for (const auto& path : fontPaths) {
+     if (fs::exists(path)) {
+         g.font = TTF_OpenFont(path.string().c_str(), 96);
+         if (g.font) break;
+     }
+ }
  if(!g.font){std::cerr<<"No font found. Set GEMFALL_FONT to a TTF file.\n";SDL_DestroyRenderer(g.ren);SDL_DestroyWindow(g.win);TTF_Quit();SDL_Quit();return 1;}
  if(char* p=SDL_GetPrefPath("shS","Gemfall2")){g.save=std::filesystem::path(p)/"best.txt";SDL_free(p);}else g.save="best.txt";
  g.initEffects();
