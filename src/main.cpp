@@ -278,7 +278,7 @@ struct Game{
 };
 int main(){
  if(!SDL_Init(SDL_INIT_VIDEO)){std::cerr<<SDL_GetError()<<'\n';return 1;}if(!TTF_Init()){std::cerr<<SDL_GetError()<<'\n';SDL_Quit();return 1;}
- std::cerr<<"Gemfall 2 v0.1.5 - Fluid Fire\n";
+ std::cerr<<"Gemfall 2 v0.1.6 - Fluid Fire\n";
  Game g;
  if(!SDL_CreateWindowAndRenderer("Gemfall 2",1280,960,SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY,&g.win,&g.ren)){std::cerr<<SDL_GetError()<<'\n';TTF_Quit();SDL_Quit();return 1;}
  SDL_SetRenderLogicalPresentation(g.ren,int(W),int(H),SDL_LOGICAL_PRESENTATION_LETTERBOX);

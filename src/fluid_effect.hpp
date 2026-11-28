@@ -70,19 +70,19 @@ struct Simulation {
                 float q=std::clamp((1.f-std::hypot(dx,dy))*3.f,0.f,1.f);
                 q=q*q*(3-2*q);
                 temp.v[k]=std::min(maxTemp,temp.v[k]+3.2f*q);
-                fuel.v[k]=std::min(maxFuel,fuel.v[k]+.55f*q);
-                density.v[k]=std::min(4.f,density.v[k]+.65f*q);
+                fuel.v[k]=std::min(maxFuel,fuel.v[k]+1.35f*q);
+                density.v[k]=std::min(4.f,density.v[k]+.9f*q);
                 burn.v[k]=std::max(burn.v[k],1.6f*q);
-                vx.v[k]+=dx*q*7.f;vy.v[k]-=q*(12.f-dy*5.f);
+                vx.v[k]+=dx*q*3.f;vy.v[k]-=q*(5.f-dy*2.f);
             }
     }
 
     void combust(float dt) {
         for (int k = 0; k < N; ++k) {
             float ignition = clamp((temp.v[k] - 0.32f) / (1.f - 0.32f), 0.f, 1.f);
-            float burned = std::min(fuel.v[k], fuel.v[k] * ignition * 6.5f * dt);
+            float burned = std::min(fuel.v[k], fuel.v[k] * ignition * 2.2f * dt);
             fuel.v[k] -= burned;
-            temp.v[k] = std::min(maxTemp, temp.v[k] + burned * .7f);
+            temp.v[k] = std::min(maxTemp, temp.v[k] + burned * 1.15f);
             density.v[k] += burned * 0.92f; // v0.8.2: 0.38
             burn.v[k] = dt > 0 ? burned / dt : 0.f;
         }
@@ -174,7 +174,7 @@ struct Simulation {
         combust(dt);
         for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
             int k = ix(x,y);
-            vy.v[k] -= (temp.v[k] * 32.f + density.v[k] * 8.f) * dt;
+            vy.v[k] -= (temp.v[k] * 15.f + density.v[k] * 9.f) * dt;
             vx.v[k] += std::sin(y * .073f + elapsed * .61f) * (density.v[k] + fuel.v[k] * .45f) * dt * .30f;
         }
         oldVx.v = vx.v; oldVy.v = vy.v;
@@ -192,14 +192,17 @@ struct Simulation {
                 vx.v[k] = vy.v[k] = 0.f;
             }
         }
+        const float densityDecay=std::exp2(-dt/1.25f);
+        const float heatDecay=std::exp2(-dt/.62f);
+        const float fuelDecay=std::exp2(-dt/1.1f);
         for (int k = 0; k < N; ++k) {
             vx.v[k] *= .992f;
             vy.v[k] *= .992f;
-            // Lifetime 1.2x: pow(0.996, 1/1.2) ≈ 0.996664.
-            density.v[k] = clamp(density.v[k] * .976f, 0.f, 4.f);
-            temp.v[k] = clamp(temp.v[k] * .90f, 0.f, maxTemp);
-            fuel.v[k] = clamp(fuel.v[k] * .92f, 0.f, maxFuel);
-            burn.v[k] *= .90f;
+            // Half-lives in seconds at any simulation step size.
+            density.v[k] = clamp(density.v[k] * densityDecay, 0.f, 4.f);
+            temp.v[k] = clamp(temp.v[k] * heatDecay, 0.f, maxTemp);
+            fuel.v[k] = clamp(fuel.v[k] * fuelDecay, 0.f, maxFuel);
+            burn.v[k] *= .96f;
         }
         for (int x = 0; x < W; ++x) {
             density.at(x,H-1) *= .80f;
@@ -225,16 +228,16 @@ class Effect {
             // Same temperature/fuel/burn mapping as the Smoke shader,
             // with a transparent background and density-gradient lighting.
             float heat=sat((t-.18f)/(3.2f-.18f));
-            float flame=sat(heat*sat(f/.9f*.72f+b/1.6f*.68f)*2.05f);
+            float flame=sat(heat*sat(f/.9f*.72f+b/1.6f*.68f)*3.2f);
             float h=sat(heat*.98f+sat(b/1.6f)*.14f);
             float red=sat(h*4.6f),green=sat((h-.30f)*1.75f),blue=sat((h-.79f)*3.8f);
             float gx=.5f*(sim.density.at(std::min(x+1,W-1),y)-sim.density.at(std::max(x-1,0),y));
             float gy=.5f*(sim.density.at(x,std::min(y+1,H-1))-sim.density.at(x,std::max(y-1,0)));
             float lit=sat(.48f+(-gx*.72f-gy*.58f)*.9f);
-            float sa=sat(1.f-std::exp(-d*1.65f))*.72f;
-            float fa=sat(flame*1.5f);
+            float sa=sat(1.f-std::exp(-d*2.7f))*.82f;
+            float fa=sat(flame*2.2f);
             float alpha=fa+sa*(1-fa);
-            float gray=.23f+.45f*lit;
+            float gray=.32f+.48f*lit;
             auto byte=[](float v){return std::uint8_t(std::clamp(v,0.f,1.f)*255.f+.5f);};
             float inv=alpha>1e-5f?1.f/alpha:0.f;
             pixels[k*4]=byte((red*fa+gray*sa*(1-fa))*inv);
@@ -258,7 +261,7 @@ public:
     void ignite(float x,float y,float radius){
         if(!texture)return;
         if(remaining<=0)sim.reset();
-        sim.ignite(x,y,radius);remaining=3.f;dirty=true;
+        sim.ignite(x,y,radius*1.12f);remaining=3.8f;dirty=true;
     }
     void update(float dt){
         if(!texture||remaining<=0)return;
@@ -271,7 +274,7 @@ public:
     void draw(SDL_Renderer* renderer){
         if(!texture||remaining<=0)return;
         if(dirty)upload();
-        SDL_SetTextureAlphaModFloat(texture,std::min(1.f,remaining*3.f));
+        SDL_SetTextureAlphaModFloat(texture,std::min(1.f,remaining*2.f));
         SDL_FRect dst{0,0,1024,768};SDL_RenderTexture(renderer,texture,nullptr,&dst);
     }
 };

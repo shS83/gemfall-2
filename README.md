@@ -18,3 +18,5 @@ This is an initial implementation, not a feature-complete port: original assets/
 Hall of Fame: qualifying positive scores prompt for a name; Enter saves it, then Space/Enter starts a new round. Top ten scores are stored in highscores.txt in the SDL preference directory. Set GEMFALL_ASSET_DIR to the directory containing both PNGs if artwork lookup fails.
 
 Fluid Fire: adapted the CPU pressure-projection, vorticity, bilinear advection and combustion solver from shS83/Smoke/fire_smoke_cpp v1.2. A circular one-shot heat/fuel pulse replaces continuous emission; the shared 192x144 field is composited via an SDL3 streaming RGBA texture. The original OpenGL shader is not used; its palette and density lighting are adapted to CPU compositing. No additional libraries required.
+
+Fluid Fire tuning v0.1.6: finite fuel pulse strengthened; combustion slowed and heat/smoke decay defined in seconds. Increased smoke visibility and softened final fade. No continuous emission.
