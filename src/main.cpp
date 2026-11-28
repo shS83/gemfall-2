@@ -43,7 +43,11 @@ struct Game{
  float meteorDelay=3.0f;
  std::vector<SDL_Vertex> fxVertices;
  std::vector<SDL_Vertex> gemVertices;
+ crystal::Pool gemModels;
+ std::array<crystal::GemStyle,N*N> gemStyles;
+ void freshBoard(){b=fresh(rng);for(auto& style:gemStyles)style=crystal::makeStyle(rng);}
  void initEffects(){
+  gemModels=crystal::makePool(rng);
   stars.reserve(300);particles.reserve(16000);
   if(!fluid.init(ren))std::cerr<<"Fluid texture unavailable: "<<SDL_GetError()<<'\n';
   fxVertices.reserve(100000);gemVertices.reserve(30000);
@@ -163,12 +167,14 @@ struct Game{
   if(t<0)return;
   RGB c=palette[t];float radius=S*.37f*scale;
   glow(x,y,radius*1.65f,radius*1.65f,c,.32f*alpha,SDL_BLENDMODE_ADD);
-  crystal::append(gemVertices,x,y,radius,elapsed,index,{c.r,c.g,c.b,1},alpha);
+  const auto& style=gemStyles[index];
+  crystal::append(gemVertices,gemModels[style.modelIndex],crystal::Pose(x,y,radius,elapsed,style),{c.r,c.g,c.b,1},alpha);
  }
  float gx(int i){return BX+(i%N+.5f)*S;}float gy(int i){return BY+(i/N+.5f)*S;}
  void burst(int i){
   int t=b[i];float x=gx(i),y=gy(i);
-  fluid.ignite(x,y,S*.37f);
+  const auto& style=gemStyles[i];
+  fluid.ignitePolygon(crystal::silhouette(gemModels[style.modelIndex],crystal::Pose(x,y,S*.37f,elapsed,style)),x,y,S*.37f);
   for(int k=0;k<180&&particles.size()<16000;++k){
    float ang=rnd()*2*PI,v=65+rnd()*275,l=.55f+rnd()*1.05f;
    particles.push_back({x,y,std::cos(ang)*v,std::sin(ang)*v-30,l,l,1+rnd()*4.5f,ang,(rnd()-.5f)*21.6f,t});
@@ -176,12 +182,12 @@ struct Game{
 
  }
  void state(Phase p){phase=p;phaseTime=0;}
- void start(){b=fresh(rng);particles.clear();fluid.clear();drops.clear();marked={};cursor=0;selected=a=z=-1;score=chain=levelScore=0;level=1;timer=roundTime;shake=0;state(Phase::Begin);}
+ void start(){freshBoard();particles.clear();fluid.clear();drops.clear();marked={};cursor=0;selected=a=z=-1;score=chain=levelScore=0;level=1;timer=roundTime;shake=0;state(Phase::Begin);}
  void finish(){best=std::max(best,score);std::ofstream(save)<<best;selected=-1;playerName.clear();if(score>0&&(records.size()<10||score>records.back().points)){state(Phase::NameEntry);SDL_StartTextInput(win);}else state(Phase::Over);}
- void check(){marked=matches(b);if(any(marked)){++chain;for(int i=0;i<N*N;++i)if(marked[i]){burst(i);score+=chain;levelScore+=chain;}shake=std::min(7.f,2.f+chain);state(Phase::Pop);}else{if(!has_move(b))b=fresh(rng);chain=0;state(Phase::Idle);}}
+ void check(){marked=matches(b);if(any(marked)){++chain;for(int i=0;i<N*N;++i)if(marked[i]){burst(i);score+=chain;levelScore+=chain;}shake=std::min(7.f,2.f+chain);state(Phase::Pop);}else{if(!has_move(b))freshBoard();chain=0;state(Phase::Idle);}}
  void collapse(){
-  drops.clear();for(int x=0;x<N;++x){int write=N-1;for(int y=N-1;y>=0;--y){int i=y*N+x;if(marked[i])continue;int j=write*N+x;b[j]=b[i];if(write!=y)drops.push_back({j,gy(i)});--write;}
-   int count=write+1;for(int y=write;y>=0;--y){int j=y*N+x;b[j]=int(rng()%Types);drops.push_back({j,gy(j)-count*S});}}
+  drops.clear();for(int x=0;x<N;++x){int write=N-1;for(int y=N-1;y>=0;--y){int i=y*N+x;if(marked[i])continue;int j=write*N+x;b[j]=b[i];gemStyles[j]=gemStyles[i];if(write!=y)drops.push_back({j,gy(i)});--write;}
+   int count=write+1;for(int y=write;y>=0;--y){int j=y*N+x;b[j]=int(rng()%Types);gemStyles[j]=crystal::makeStyle(rng);drops.push_back({j,gy(j)-count*S});}}
   marked={};state(Phase::Fall);
  }
  void select(){if(phase!=Phase::Idle)return;if(selected<0){selected=cursor;return;}if(selected==cursor){selected=-1;return;}if(!adjacent(selected,cursor)){selected=cursor;return;}a=selected;z=cursor;selected=-1;state(Phase::Swap);}
@@ -202,8 +208,8 @@ struct Game{
   if(phase==Phase::Begin){if(phaseTime>=1.1f)state(Phase::Idle);return;}
   if(phase==Phase::Over||phase==Phase::NameEntry)return;
   timer=std::max(0.f,timer-dt);
-  if(phase==Phase::Swap&&phaseTime>=.17f){bool ok=valid(b,a,z);std::swap(b[a],b[z]);if(ok)check();else state(Phase::Undo);}
-  else if(phase==Phase::Undo&&phaseTime>=.17f){std::swap(b[a],b[z]);state(Phase::Idle);}
+  if(phase==Phase::Swap&&phaseTime>=.17f){bool ok=valid(b,a,z);std::swap(b[a],b[z]);std::swap(gemStyles[a],gemStyles[z]);if(ok)check();else state(Phase::Undo);}
+  else if(phase==Phase::Undo&&phaseTime>=.17f){std::swap(b[a],b[z]);std::swap(gemStyles[a],gemStyles[z]);state(Phase::Idle);}
   else if(phase==Phase::Pop&&phaseTime>=.18f)collapse();
   else if(phase==Phase::Fall&&phaseTime>=.27f)check();
   if(phase==Phase::Idle){
@@ -268,7 +274,7 @@ struct Game{
 };
 int main(){
  if(!SDL_Init(SDL_INIT_VIDEO)){std::cerr<<SDL_GetError()<<'\n';return 1;}if(!TTF_Init()){std::cerr<<SDL_GetError()<<'\n';SDL_Quit();return 1;}
- std::cerr<<"Gemfall 2 v0.1.7 - Crystal Mesh\n";
+ std::cerr<<"Gemfall 2 v0.1.8 - Crystal Forms\n";
  Game g;
  if(!SDL_CreateWindowAndRenderer("Gemfall 2",1280,960,SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY,&g.win,&g.ren)){std::cerr<<SDL_GetError()<<'\n';TTF_Quit();SDL_Quit();return 1;}
  SDL_SetRenderLogicalPresentation(g.ren,int(W),int(H),SDL_LOGICAL_PRESENTATION_LETTERBOX);

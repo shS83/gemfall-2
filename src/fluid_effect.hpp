@@ -62,13 +62,26 @@ struct Simulation {
     }
 
     // One finite circular pulse, never a continuously burning source.
-    void ignite(float px,float py,float radius) {
-        float cx=px*W/1024.f,cy=py*H/768.f, rr=radius*W/1024.f;
-        for(int y=std::max(1,int(cy-rr-2));y<std::min(H-1,int(cy+rr+3));++y)
-            for(int x=std::max(1,int(cx-rr-2));x<std::min(W-1,int(cx+rr+3));++x){
-                int k=ix(x,y);float dx=(x-cx)/rr,dy=(y-cy)/rr;
-                float q=std::clamp((1.f-std::hypot(dx,dy))*3.f,0.f,1.f);
-                q=q*q*(3-2*q);
+    void ignitePolygon(const std::vector<SDL_FPoint>& poly,float px,float py,float radius){
+        if(poly.size()<3||radius<=0)return;
+        float minx=poly[0].x,maxx=minx,miny=poly[0].y,maxy=miny;
+        for(auto p:poly){minx=std::min(minx,p.x);maxx=std::max(maxx,p.x);miny=std::min(miny,p.y);maxy=std::max(maxy,p.y);}
+        auto inside=[&](float x,float y){
+            bool result=false;
+            for(std::size_t i=0,j=poly.size()-1;i<poly.size();j=i++){
+                auto a=poly[i],b=poly[j];
+                if((a.y>y)!=(b.y>y)&&x<(b.x-a.x)*(y-a.y)/(b.y-a.y)+a.x)result=!result;
+            }
+            return result;
+        };
+        for(int y=std::max(1,int(miny*H/768.f)-1);y<std::min(H-1,int(maxy*H/768.f)+2);++y)
+            for(int x=std::max(1,int(minx*W/1024.f)-1);x<std::min(W-1,int(maxx*W/1024.f)+2);++x){
+                float q=0;
+                for(float oy:{-.375f,-.125f,.125f,.375f})for(float ox:{-.375f,-.125f,.125f,.375f})
+                    if(inside((x+ox)*1024.f/W,(y+oy)*768.f/H))q+=1.f/16;
+                if(q<=0)continue;
+                int k=ix(x,y);
+                float dx=(x*1024.f/W-px)/radius,dy=(y*768.f/H-py)/radius;
                 temp.v[k]=std::min(maxTemp,temp.v[k]+3.2f*q);
                 fuel.v[k]=std::min(maxFuel,fuel.v[k]+1.35f*q);
                 density.v[k]=std::min(4.f,density.v[k]+.9f*q);
@@ -258,10 +271,10 @@ public:
     }
     void clear(){sim.reset();remaining=accumulator=0;dirty=false;}
     void destroy(){if(texture)SDL_DestroyTexture(texture);texture=nullptr;}
-    void ignite(float x,float y,float radius){
-        if(!texture)return;
+    void ignitePolygon(const std::vector<SDL_FPoint>& poly,float x,float y,float radius){
+        if(!texture||poly.size()<3)return;
         if(remaining<=0)sim.reset();
-        sim.ignite(x,y,radius*1.12f);remaining=3.8f;dirty=true;
+        sim.ignitePolygon(poly,x,y,radius);remaining=3.8f;dirty=true;
     }
     void update(float dt){
         if(!texture||remaining<=0)return;

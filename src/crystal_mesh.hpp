@@ -4,6 +4,8 @@
 #include <vector>
 #include <algorithm>
 #include <cmath>
+#include <random>
+#include <cstdint>
 
 namespace crystal {
 struct V {float x,y,z;};
@@ -14,41 +16,80 @@ inline float dot(V a,V b){return a.x*b.x+a.y*b.y+a.z*b.z;}
 inline V cross(V a,V b){return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};}
 inline V norm(V a){return a*(1.f/std::sqrt(std::max(1.e-10f,dot(a,a))));}
 struct Face{V a,b,c;};
-inline const std::vector<Face>& mesh(){
- static const auto result=[]{
-  constexpr int n=16;constexpr float pi=3.14159265359f;
-  std::array<V,n> table{},crown{},girdle{},lower{};
-  for(int i=0;i<n;++i){
-   float a=2*pi*i/n,b=a+pi/n;
-   table[i]={.48f*std::cos(b),.48f*std::sin(b),.66f};
-   crown[i]={.79f*std::cos(a),.79f*std::sin(a),.40f};
-   girdle[i]={std::cos(b),std::sin(b),0};
-   lower[i]={.91f*std::cos(b),.91f*std::sin(b),-.14f};
-  }
-  std::vector<Face> f;
-  auto add=[&](V a,V b,V c){if(dot(cross(b-a,c-a),a+b+c)<0)std::swap(b,c);f.push_back({a,b,c});};
-  for(int i=0;i<n;++i){int j=(i+1)%n,k=(i+n-1)%n;
-   add({0,0,.66f},table[i],table[j]);
-   add(table[k],crown[i],table[i]);add(table[i],crown[i],crown[j]);
-   add(crown[i],girdle[k],girdle[i]);add(crown[i],girdle[i],crown[j]);
-   add(girdle[i],lower[i],lower[j]);add(girdle[i],lower[j],girdle[j]);
-   add(lower[i],{0,0,-.85f},lower[j]);
-  }
-  return f;
- }();return result;
+constexpr float pi=3.14159265359f;
+struct GemStyle {
+ std::uint32_t seed{};
+ int modelIndex{};
+ float crownHeight{},pavilionDepth{},girdleScale{},widthScale{},heightScale{};
+ float wobblePhase{},wobbleSpeed{},yawOffset{};
+};
+struct Model {int facets{};std::vector<Face> faces;};
+using Pool=std::array<Model,16>;
+inline float random01(std::mt19937& rng){return std::generate_canonical<float,24>(rng);}
+inline GemStyle makeStyle(std::mt19937& rng){
+ return {static_cast<std::uint32_t>(rng()),int(rng()%16),
+ .32f+random01(rng)*.20f,.55f+random01(rng)*.37f,
+ .82f+random01(rng)*.26f,.88f+random01(rng)*.24f,.88f+random01(rng)*.24f,
+ random01(rng)*2*pi,.65f+random01(rng)*.75f,random01(rng)*2*pi};
 }
-inline void append(std::vector<SDL_Vertex>& out,float x,float y,float radius,float time,int index,SDL_FColor base,float alpha){
- // Real 3D mesh, rotated in object space and perspective-projected onto SDL.
- // Convex mesh: front-face culling replaces a depth buffer within each gem.
- float ax=.19f+.15f*std::sin(time*.8f+index*.19f);
- float ay=.22f*std::sin(time*.65f+index*.31f);
- float az=.12f*std::sin(time*.43f+index*.11f);
- float sx=std::sin(ax),cx=std::cos(ax),sy=std::sin(ay),cy=std::cos(ay),sz=std::sin(az),cz=std::cos(az);
- auto rotate=[&](V p){V q{p.x,p.y*cx-p.z*sx,p.y*sx+p.z*cx};V t{q.x*cy+q.z*sy,q.y,-q.x*sy+q.z*cy};return V{t.x*cz-t.y*sz,t.x*sz+t.y*cz,t.z};};
- auto project=[&](V p){float k=3.8f/(3.8f-p.z);return SDL_FPoint{x+p.x*radius*k,y+p.y*radius*k};};
+inline Pool makePool(std::mt19937& rng){
+ Pool pool;
+ for(int k=0;k<16;++k){
+  auto& model=pool[k];int n=6+k%5;model.facets=n;
+  float tableR=.38f+random01(rng)*.28f,aspect=.80f+random01(rng)*.35f;
+  float angleOffset=random01(rng)*2*pi;
+  std::vector<V> table(n),girdle(n);
+  for(int i=0;i<n;++i){
+   float a=angleOffset+2*pi*i/n;
+   girdle[i]={std::cos(a),std::sin(a)*aspect,0};
+   table[i]={tableR*std::cos(a),tableR*std::sin(a)*aspect,1};
+  }
+  auto add=[&](V a,V b,V c){if(dot(cross(b-a,c-a),a+b+c)<0)std::swap(b,c);model.faces.push_back({a,b,c});};
+  for(int i=0;i<n;++i){
+   int j=(i+1)%n;
+   add({0,0,1},table[i],table[j]);
+   add(table[i],girdle[i],girdle[j]);
+   add(table[i],girdle[j],table[j]);
+   add(girdle[i],{0,0,-1},girdle[j]);
+  }
+ }
+ std::shuffle(pool.begin(),pool.end(),rng);
+ return pool;
+}
+struct Pose {
+ float x,y,radius,sx,cx,sy,cy,sz,cz;
+ GemStyle style;
+ Pose(float x_,float y_,float r,float time,const GemStyle& s):x(x_),y(y_),radius(r),style(s){
+  float ax=.23f*std::sin(time*(.70f+s.wobbleSpeed)+s.wobblePhase);
+  float ay=.30f*std::sin(time*(.52f+s.wobbleSpeed*.8f)+s.wobblePhase*1.3f);
+  float az=s.yawOffset+.12f*std::sin(time*.40f+s.wobblePhase*.6f);
+  sx=std::sin(ax);cx=std::cos(ax);sy=std::sin(ay);cy=std::cos(ay);sz=std::sin(az);cz=std::cos(az);
+ }
+ V rotate(V p)const{
+  p.x*=style.widthScale*style.girdleScale;p.y*=style.heightScale*style.girdleScale;
+  p.z*=p.z>=0?style.crownHeight:style.pavilionDepth;
+  V q{p.x,p.y*cx-p.z*sx,p.y*sx+p.z*cx};
+  V t{q.x*cy+q.z*sy,q.y,-q.x*sy+q.z*cy};
+  return {t.x*cz-t.y*sz,t.x*sz+t.y*cz,t.z};
+ }
+ SDL_FPoint project(V p)const{float k=3.8f/(3.8f-p.z);return {x+p.x*radius*k,y+p.y*radius*k};}
+};
+inline std::vector<SDL_FPoint> silhouette(const Model& model,const Pose& pose){
+ std::vector<SDL_FPoint> points,hull;
+ for(auto& f:model.faces)for(auto p:{f.a,f.b,f.c})points.push_back(pose.project(pose.rotate(p)));
+ std::sort(points.begin(),points.end(),[](auto a,auto b){return a.x<b.x||(a.x==b.x&&a.y<b.y);});
+ auto turn=[](auto a,auto b,auto c){return (b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);};
+ for(auto p:points){while(hull.size()>=2&&turn(hull[hull.size()-2],hull.back(),p)<=0)hull.pop_back();hull.push_back(p);}
+ auto lower=hull.size();
+ for(auto it=points.rbegin()+1;it!=points.rend();++it){while(hull.size()>lower&&turn(hull[hull.size()-2],hull.back(),*it)<=0)hull.pop_back();hull.push_back(*it);}
+ if(!hull.empty())hull.pop_back();return hull;
+}
+inline void append(std::vector<SDL_Vertex>& out,const Model& model,const Pose& pose,SDL_FColor base,float alpha){
+ auto rotate=[&](V p){return pose.rotate(p);};
+ auto project=[&](V p){return pose.project(p);};
  V light=norm({-.55f,-.65f,1.f}),light2=norm({.8f,.3f,.6f});
  auto sat=[](float v){return std::clamp(v,0.f,1.f);};
- for(const auto& f:mesh()){
+ for(const auto& f:model.faces){
   V a=rotate(f.a),b=rotate(f.b),c=rotate(f.c),n=norm(cross(b-a,c-a));
   V mid=(a+b+c)*(1.f/3),view=norm(V{0,0,3.8f}-mid);
   float facing=dot(n,view);if(facing<=0)continue;
