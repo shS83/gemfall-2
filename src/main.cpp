@@ -28,7 +28,9 @@ struct Particle{float x,y,vx,vy,life,maxlife,size,angle,spin;int type;};
 struct Drop{int index;float from;};
 struct Star{float x,y,r,brightness,phase,speed;};
 struct Meteor{float x,y,vx,vy,life,maxlife;};
-enum class Phase{Begin,Idle,Swap,Undo,Pop,Fall,NameEntry,Over};
+struct ExplosionAnim{float x,y,age;};
+enum class DetailLevel{Low,Medium,High};
+enum class Phase{DetailSelect,Begin,Idle,Swap,Undo,Pop,Fall,NameEntry,Over};
 struct Game{
  SDL_Window* win{};SDL_Renderer* ren{};TTF_Font* font{};std::mt19937 rng{std::random_device{}()};
  std::unordered_map<std::string,SDL_Texture*> textcache;
@@ -48,10 +50,15 @@ struct Game{
  std::vector<SDL_Vertex> gemVertices;
  crystal::Pool gemModels;
  std::array<crystal::GemStyle,N*N> gemStyles;
+ DetailLevel detail=DetailLevel::Low;
+ int detailChoice=0;
+ std::filesystem::path settings;
+ std::array<SDL_Texture*,32> explosionFrames{};
+ std::vector<ExplosionAnim> explosions;
  void freshBoard(){b=fresh(rng);for(auto& style:gemStyles)style=crystal::makeStyle(rng);}
  void initEffects(){
   gemModels=crystal::makePool(rng);
-  stars.reserve(300);particles.reserve(16000);
+  stars.reserve(300);particles.reserve(16000);explosions.reserve(256);
   if(!fluid.init(ren))std::cerr<<"Fluid texture unavailable: "<<SDL_GetError()<<'\n';
   fxVertices.reserve(100000);gemVertices.reserve(30000);
   for(int i=0;i<300;++i)stars.push_back({rnd()*W,rnd()*H,.45f+rnd()*1.25f,.18f+rnd()*.65f,rnd()*2*PI,.4f+rnd()*2.2f});
@@ -92,7 +99,7 @@ struct Game{
   }
   for(auto& m:meteors){m.x+=m.vx*dt;m.y+=m.vy*dt;m.life-=dt;}
   std::erase_if(meteors,[](const auto& m){return m.life<=0;});
-  fluid.update(dt);
+  if(detail==DetailLevel::High)fluid.update(dt);
  }
  void sky(){
   color({.007f,.006f,.018f});SDL_RenderClear(ren);
@@ -113,6 +120,16 @@ struct Game{
  }
  void drawEffects(){
   fluid.draw(ren);
+  for(const auto& e:explosions){
+   int frame=std::clamp(int(e.age/.045f),0,31);
+   auto* texture=explosionFrames[frame];if(!texture)continue;
+   // Fade the dark-smoke tail five frames earlier in every detail mode.
+   constexpr float fadeDuration=.52f+5*.045f;
+   float fade=std::clamp((1.44f-e.age)/fadeDuration,0.f,1.f);
+   float alpha=fade*fade*fade;
+   SDL_SetTextureAlphaModFloat(texture,alpha);
+   float size=S*1.32756f;SDL_FRect dst{e.x-size*.5f,e.y-size*.5f,size,size};SDL_RenderTexture(ren,texture,nullptr,&dst);
+  }
   SDL_SetRenderDrawBlendMode(ren,SDL_BLENDMODE_BLEND);
   for(const auto& p:particles){
    float l=p.life/p.maxlife,q=p.size*(.45f+.55f*l);
@@ -128,6 +145,21 @@ struct Game{
  struct Record {std::string name; int points;};
  std::vector<Record> records;
  std::string playerName;
+ bool loadDetailSettings(){
+  std::ifstream in(settings);std::string value;if(!(in>>value))return false;
+  if(value=="low"){detail=DetailLevel::Low;detailChoice=0;}
+  else if(value=="medium"){detail=DetailLevel::Medium;detailChoice=1;}
+  else if(value=="high"){detail=DetailLevel::High;detailChoice=2;}
+  else return false;
+  return true;
+ }
+ void saveDetailSettings(){
+  std::ofstream out(settings);out<<(detail==DetailLevel::Low?"low":detail==DetailLevel::Medium?"medium":"high")<<'\n';
+  if(!out)std::cerr<<"Could not save detail settings\n";
+ }
+ void confirmDetailSelection(){
+  detail=static_cast<DetailLevel>(detailChoice);saveDetailSettings();start();
+ }
  void sortRecords(){std::stable_sort(records.begin(),records.end(),[](const auto& a,const auto& b){return a.points>b.points;});if(records.size()>10)records.resize(10);if(!records.empty())best=std::max(best,records.front().points);}
  void loadRecords(){std::ifstream in(save.parent_path()/"highscores.txt");Record rec;while(in>>std::quoted(rec.name)>>rec.points){if(!rec.name.empty()&&rec.points>=0)records.push_back(rec);}sortRecords();}
  void submitName(){if(playerName.empty())return;records.push_back({playerName,score});sortRecords();std::ofstream out(save.parent_path()/"highscores.txt");for(const auto& rec:records)out<<std::quoted(rec.name)<<' '<<rec.points<<'\n';if(!out)std::cerr<<"Could not save highscores\n";SDL_StopTextInput(win);state(Phase::Over);}
@@ -140,13 +172,19 @@ struct Game{
   if(const char* p=std::getenv("GEMFALL_ASSET_DIR"))roots.emplace_back(p);
   roots.emplace_back(GEMFALL_SOURCE_DIR);roots.push_back(fs::current_path());
   if(const char* p=SDL_GetBasePath()){auto dir=fs::path(p).lexically_normal();if(dir.filename().empty())dir=dir.parent_path();for(int i=0;i<5&&!dir.empty();++i){roots.push_back(dir);auto parent=dir.parent_path();if(parent==dir)break;dir=parent;}}
-  for(const auto& root:roots)for(const auto& dir:{root,root/"assets"}){
+  for(const auto& root:roots)for(const auto& dir:{root,root/"assets",root/"share"/"gemfall2"/"assets"}){
    auto path=fs::absolute(dir/name).lexically_normal();std::cerr<<"[assets] trying "<<path<<'\n';
    if(!fs::is_regular_file(path))continue;
    if(auto* t=IMG_LoadTexture(ren,path.string().c_str())){SDL_SetTextureScaleMode(t,SDL_SCALEMODE_LINEAR);SDL_SetTextureBlendMode(t,SDL_BLENDMODE_BLEND);float w=0,h=0;SDL_GetTextureSize(t,&w,&h);std::cerr<<"[assets] loaded "<<path<<" ("<<w<<" x "<<h<<")\n";return t;}
    std::cerr<<"[assets] PNG load failed: "<<SDL_GetError()<<'\n';
   }
   std::cerr<<"[assets] ERROR: "<<name<<" not loaded. Set GEMFALL_ASSET_DIR.\n";return nullptr;
+ }
+ void loadExplosionFrames(){
+  for(int i=0;i<int(explosionFrames.size());++i){
+   std::string name="explosions/exp_"+std::to_string(i+1)+".png";
+   explosionFrames[i]=loadArt(name.c_str());
+  }
  }
  float rnd(){return float(rng()%10000)/10000.f;}
  void color(RGB c,float alpha=1){SDL_SetRenderDrawColorFloat(ren,c.r,c.g,c.b,alpha);}
@@ -177,16 +215,20 @@ struct Game{
  float gx(int i){return BX+(i%N+.5f)*S;}float gy(int i){return BY+(i/N+.5f)*S;}
  void burst(int i){
   int t=b[i];float x=gx(i),y=gy(i);
-  const auto& style=gemStyles[i];
-  fluid.ignitePolygon(crystal::silhouette(gemModels[style.modelIndex],crystal::Pose(x,y,S*.37f,elapsed,style)),x,y,S*.37f);
-  for(int k=0;k<180&&particles.size()<16000;++k){
+  explosions.push_back({x,y,0});
+  if(detail==DetailLevel::High){
+   const auto& style=gemStyles[i];
+   fluid.ignitePolygon(crystal::silhouette(gemModels[style.modelIndex],crystal::Pose(x,y,S*.37f,elapsed,style)),x,y,S*.37f);
+  }
+  int particleCount=detail==DetailLevel::Low?48:detail==DetailLevel::Medium?115:216;
+  for(int k=0;k<particleCount&&particles.size()<16000;++k){
    float ang=rnd()*2*PI,v=65+rnd()*275,l=.55f+rnd()*1.05f;
    particles.push_back({x,y,std::cos(ang)*v,std::sin(ang)*v-30,l,l,1+rnd()*4.5f,ang,(rnd()-.5f)*21.6f,t});
   }
 
  }
  void state(Phase p){phase=p;phaseTime=0;}
- void start(){freshBoard();particles.clear();fluid.clear();drops.clear();marked={};cursor=0;selected=a=z=-1;score=chain=levelScore=0;level=1;timer=roundTime;shake=0;state(Phase::Begin);}
+ void start(){freshBoard();particles.clear();explosions.clear();fluid.clear();drops.clear();marked={};cursor=0;selected=a=z=-1;score=chain=levelScore=0;level=1;timer=roundTime;shake=0;state(Phase::Begin);}
  void finish(){best=std::max(best,score);std::ofstream(save)<<best;selected=-1;playerName.clear();if(score>0&&(records.size()<10||score>records.back().points)){state(Phase::NameEntry);SDL_StartTextInput(win);}else state(Phase::Over);}
  void check(){marked=matches(b);if(any(marked)){++chain;audio.playMatch();for(int i=0;i<N*N;++i)if(marked[i]){burst(i);score+=chain;levelScore+=chain;}shake=std::min(7.f,2.f+chain);state(Phase::Pop);}else{if(!has_move(b))freshBoard();chain=0;state(Phase::Idle);}}
  void collapse(){
@@ -199,6 +241,12 @@ struct Game{
   if(e.type==SDL_EVENT_TEXT_INPUT&&phase==Phase::NameEntry){std::string next=e.text.text;if(playerName.size()+next.size()<=40)playerName+=next;continue;}
   if(e.type==SDL_EVENT_KEY_DOWN&&!e.key.repeat){auto k=e.key.key;if(k==SDLK_ESCAPE)running=false;if(k==SDLK_F11){if(SDL_SetWindowFullscreen(win,!full))full=!full;}
    if(phase==Phase::NameEntry){if(k==SDLK_BACKSPACE)eraseName();else if(k==SDLK_RETURN)submitName();continue;}
+   if(phase==Phase::DetailSelect){
+    if(k==SDLK_LEFT||k==SDLK_UP)detailChoice=(detailChoice+2)%3;
+    if(k==SDLK_RIGHT||k==SDLK_DOWN)detailChoice=(detailChoice+1)%3;
+    if(k==SDLK_SPACE||k==SDLK_RETURN)confirmDetailSelection();
+    continue;
+   }
    if(phase==Phase::Over&&(k==SDLK_SPACE||k==SDLK_RETURN)){start();continue;}
    if(phase!=Phase::Idle)continue;
    if(k==SDLK_LEFT&&cursor%N>0)--cursor;if(k==SDLK_RIGHT&&cursor%N<N-1)++cursor;
@@ -207,8 +255,11 @@ struct Game{
   if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN&&e.button.button==SDL_BUTTON_LEFT&&phase==Phase::Idle){float x,y;if(SDL_RenderCoordinatesFromWindow(ren,e.button.x,e.button.y,&x,&y)&&x>=BX&&y>=BY&&x<BX+N*S&&y<BY+N*S){cursor=int((y-BY)/S)*N+int((x-BX)/S);select();}}
  }}
  void update(float dt){elapsed+=dt;phaseTime+=dt;shake=std::max(0.f,shake-dt*20);updateEffects(dt);
+  for(auto& e:explosions)e.age+=dt;
+  std::erase_if(explosions,[](const auto& e){return e.age>=1.44f;});
   for(auto& p:particles){p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=180*dt;p.angle+=p.spin*dt;}
   std::erase_if(particles,[](auto& p){return p.life<=0;});
+  if(phase==Phase::DetailSelect)return;
   if(phase==Phase::Begin){if(phaseTime>=1.1f)state(Phase::Idle);return;}
   if(phase==Phase::Over||phase==Phase::NameEntry)return;
   timer=std::max(0.f,timer-dt);
@@ -227,6 +278,25 @@ struct Game{
   sky();
   if(logoArt){float w,h;SDL_GetTextureSize(logoArt,&w,&h);float k=std::min(780.f/w,130.f/h);SDL_FRect dst{(W-w*k)/2,8,w*k,h*k};SDL_RenderTexture(ren,logoArt,nullptr,&dst);}
   else text("G E M F A L L   2",W/2,24,62,{.86f,.62f,1},true);
+  if(phase==Phase::DetailSelect){
+   rect(0,0,W,H,{.015f,.01f,.04f},.88f);
+   text("DETAIL LEVEL",W/2,192,64,{.86f,.72f,1},true);
+   text("Choose a graphics detail level with the arrow keys",W/2,290,27,{.78f,.75f,.9f},true);
+   const char* names[]={"LOW","MEDIUM","HIGH"};
+   const char* descriptionsTop[]={"No fluid simulation","No fluid simulation","60 Hz fire and smoke"};
+   const char* descriptionsBottom[]={"Particles + blast","Reduced particles","Full particles"};
+   for(int i=0;i<3;++i){
+    float x=172+i*232;bool chosen=i==detailChoice;
+    rect(x,370,216,156,chosen?RGB{.22f,.12f,.39f}:RGB{.06f,.05f,.13f},chosen?.96f:.9f);
+    outline(x,370,216,156,chosen?RGB{.8f,.55f,1}:RGB{.28f,.22f,.4f},chosen?1.f:.8f);
+    text(names[i],x+108,398,34,chosen?RGB{1,.84f,.48f}:RGB{.85f,.82f,.94f},true);
+    text(descriptionsTop[i],x+108,452,16,{.78f,.76f,.88f},true);
+    text(descriptionsBottom[i],x+108,477,16,{.78f,.76f,.88f},true);
+   }
+   text("LEFT / RIGHT (or UP / DOWN) to choose",W/2,592,24,{.72f,.68f,.84f},true);
+   text("ENTER / SPACE to confirm",W/2,636,25,{.5f,.9f,1},true);
+   SDL_RenderPresent(ren);return;
+  }
   text("TIME",34,175,25,{.7f,.65f,.9f});text(std::to_string(int(std::ceil(timer))),34,210,48,{.4f,.9f,1});
   text("SCORE",34,300,25,{.7f,.65f,.9f});text(std::to_string(score),34,335,48);
   text("BEST",34,425,25,{.7f,.65f,.9f});text(std::to_string(best),34,460,34);
@@ -316,15 +386,21 @@ int main(int argc, char* argv[]) {
  }
  if(!g.font){std::cerr<<"No font found. Set GEMFALL_FONT to a TTF file.\n";SDL_DestroyRenderer(g.ren);SDL_DestroyWindow(g.win);TTF_Quit();SDL_Quit();return 1;}
  if(char* p=SDL_GetPrefPath("shS","Gemfall2")){g.save=std::filesystem::path(p)/"best.txt";SDL_free(p);}else g.save="best.txt";
+ g.settings=g.save.parent_path()/"settings.txt";
  g.initEffects();
  g.audio.init();
  g.boardArt=g.loadArt("pelitausta_2.png");
  g.logoArt=g.loadArt("gemfall2_logo.png");
+ g.loadExplosionFrames();
  if(!g.boardArt)std::cerr<<"pelitausta_2.png not found; using fallback board.\n";
- std::ifstream(g.save)>>g.best;g.loadRecords();g.start();auto last=SDL_GetTicksNS();
+ std::ifstream(g.save)>>g.best;g.loadRecords();
+ if(g.loadDetailSettings())g.start();
+ else{g.detail=DetailLevel::Low;g.detailChoice=0;g.phase=Phase::DetailSelect;}
+ auto last=SDL_GetTicksNS();
  while(g.running){auto now=SDL_GetTicksNS();float dt=std::min(.05f,float(now-last)/1e9f);last=now;g.events();g.audio.update();g.update(dt);g.render();}
  g.audio.destroy();
  g.fluid.destroy();
+ for(auto* frame:g.explosionFrames)if(frame)SDL_DestroyTexture(frame);
  if(g.softGlow)SDL_DestroyTexture(g.softGlow);
  if(g.boardArt)SDL_DestroyTexture(g.boardArt);if(g.logoArt)SDL_DestroyTexture(g.logoArt);
  for(auto& [k,v]:g.textcache)SDL_DestroyTexture(v);TTF_CloseFont(g.font);SDL_DestroyRenderer(g.ren);SDL_DestroyWindow(g.win);TTF_Quit();SDL_Quit();

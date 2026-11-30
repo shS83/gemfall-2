@@ -6,6 +6,17 @@ The old Gemfall was written with Python and had a major slowdown issue
 when moving to 4k resolutions so had to convert to C++ to keep
 up the fps.
 
+## Graphics detail
+
+On first launch, choose Low, Medium, or High with the arrow keys and confirm
+with Enter or Space. The choice is saved in the user's Gemfall 2 settings.
+Low and Medium disable the fluid fire and smoke simulation. Low emits 48
+particles per gem and Medium emits 115. High emits 216 and runs the fluid
+simulation at 60 steps per second.
+
+The explosion frames are the `exp_1.png` to `exp_32.png` sequence from
+DarkVoid2 and are installed with the game.
+
 Audio is license free music from following creators:
 
 - Leberch
