@@ -844,6 +844,7 @@ int main(int argc, char *argv[]) {
         fontPaths.push_back(fs::path(base) / "assets/DejaVuSans-Bold.ttf");
 
         fontPaths.push_back(fs::path(base) / "../assets/DejaVuSans-Bold.ttf");
+        fontPaths.push_back(fs::path(base) / "../share/gemfall2/assets/DejaVuSans-Bold.ttf");
     }
 
 #ifdef GEMFALL_SOURCE_DIR

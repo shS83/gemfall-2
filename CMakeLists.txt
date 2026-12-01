@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
-project(Gemfall2 VERSION 0.1.9 LANGUAGES CXX)
+project(Gemfall2 VERSION 1.0.0 LANGUAGES CXX)
+
+# CMake's project version must be numeric; keep the release suffix here.
+set(GEMFALL_RELEASE_VERSION "1.0b")
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(SDL3 CONFIG REQUIRED)
@@ -10,7 +13,7 @@ add_executable(gemfall2 src/main.cpp)
 target_link_libraries(gemfall2 PRIVATE SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image SDL3_mixer::SDL3_mixer)
 target_compile_definitions(gemfall2 PRIVATE GEMFALL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 install(TARGETS gemfall2 RUNTIME DESTINATION bin)
-install(DIRECTORY assets/explosions DESTINATION share/gemfall2/assets)
+install(DIRECTORY assets/ DESTINATION share/gemfall2/assets)
 enable_testing()
 add_executable(board_tests tests/board.cpp)
 target_include_directories(board_tests PRIVATE src)

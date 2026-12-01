@@ -42,6 +42,10 @@
 [Bb]uild/
 [Bb]uild-*/
 cmake-build-*/
+/build-linux/
+/dist-linux/
+/build-windows-ucrt64/
+/dist-windows/
 
 # CMake generated files
 CMakeFiles/
