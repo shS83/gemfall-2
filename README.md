@@ -6,6 +6,26 @@ The old Gemfall was written with Python and had a major slowdown issue
 when moving to 4k resolutions so had to convert to C++ to keep
 up the fps.
 
+## Special crystals
+
+Matching exactly four gems creates a bomb crystal with a pulsing orange glow
+and a fiery ring. Click it once (or press Space/Enter with the cursor on it)
+to explode the bomb and the eight surrounding cells. At the edges, only cells
+inside the board are affected. Bomb blasts and their cascades do not create
+new special crystals.
+
+Clearing more than four gems in one match wave creates one rainbow crystal.
+Its color and glow cycle continuously. Swap it with an adjacent colored gem
+to send lightning from the rainbow to every gem of that color, then explode
+them all. The rainbow is consumed, and neither this clear nor its resulting
+cascades create new special crystals.
+
+Press **F3** for a bomb or **F4** for a rainbow while the board is idle to turn
+one random ordinary gem into that special crystal for testing. To disable both
+debug keys and their on-screen hints, set `DebugKeysEnabled` to `false` near
+the top of `src/main.cpp`, then rebuild. The key handlers are in `Game::events()`
+under the `DEBUG KEYS` comment.
+
 ## Graphics detail
 
 On first launch, choose Low, Medium, or High with the arrow keys and confirm

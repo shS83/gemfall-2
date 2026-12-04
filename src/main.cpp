@@ -26,6 +26,8 @@ constexpr float BOARD_INSET = 0.10f;
 constexpr float BX = ART_X + ART_SIZE * BOARD_INSET, BY = ART_Y + ART_SIZE * BOARD_INSET;
 constexpr float S = ART_SIZE * (1 - 2 * BOARD_INSET) / N;
 constexpr float PI = 3.14159265f;
+// Set to false to disable both F3/F4 debug keys and their on-screen hints.
+constexpr bool DebugKeysEnabled = true;
 struct RGB {
     float r, g, b;
 };
@@ -48,6 +50,9 @@ struct Meteor {
 struct ExplosionAnim {
     float x, y, age;
 };
+struct LightningBolt {
+    std::array<SDL_FPoint, 13> points;
+};
 enum class DetailLevel {
     Low,
     Medium,
@@ -59,6 +64,7 @@ enum class Phase {
     Idle,
     Swap,
     Undo,
+    Lightning,
     Pop,
     Fall,
     NameEntry,
@@ -72,6 +78,9 @@ struct Game {
     std::unordered_map<std::string, SDL_Texture *> textcache;
     Board b{};
     Mask marked{};
+    int rewardCell = -1, rewardType = Rainbow, lightningOrigin = -1;
+    bool suppressSpecialRewards = false;
+    std::vector<LightningBolt> lightning;
     std::vector<Particle> particles;
     std::vector<Drop> drops;
     Phase phase = Phase::Begin;
@@ -227,7 +236,7 @@ struct Game {
             auto pt = [&](float x, float y) {
                 return SDL_FPoint{p.x + (x * cs - y * sn) * q, p.y + (x * sn + y * cs) * q};
             };
-            RGB c = palette[p.type];
+            RGB c = gemColor(p.type);
             batchTriangle(pt(0, -1.5f), pt(-.8f, .55f), pt(.8f, .8f), c, l);
             batchTriangle(pt(0, -1.5f), pt(.8f, .8f), pt(.13f, .22f), {.95f, .97f, 1}, l * .8f);
         }
@@ -409,11 +418,48 @@ struct Game {
         SDL_FRect dst{x - (center ? w / 2 : 0), y, w, size};
         SDL_RenderTexture(ren, t, nullptr, &dst);
     }
+    RGB rainbowColor(float offset = 0) const {
+        float hue = elapsed * 2.4f + offset;
+        return {.55f + .45f * std::sin(hue),
+                .55f + .45f * std::sin(hue + 2 * PI / 3),
+                .55f + .45f * std::sin(hue + 4 * PI / 3)};
+    }
+    RGB gemColor(int t) const {
+        if (t == Bomb)
+            return {1, .32f + .18f * std::sin(elapsed * 7), .06f};
+        return t == Rainbow ? rainbowColor() : palette[t];
+    }
     void gem(int t, float x, float y, float scale = 1, float alpha = 1, int index = 0) {
         if (t < 0)
             return;
-        RGB c = palette[t];
+        RGB c = gemColor(t);
         float radius = S * .37f * scale;
+        if (t == Bomb) {
+            float pulse = .7f + .3f * std::sin(elapsed * 7);
+            glow(x, y, radius * 2.8f, radius * 2.8f, c, .9f * pulse * alpha,
+                 SDL_BLENDMODE_ADD);
+            // A pulsing fiery ring distinguishes bombs from ordinary orange gems.
+            color({1, .65f, .12f}, pulse * alpha);
+            float ring = radius * (1.16f + .08f * pulse);
+            for (int k = 0; k < 32; ++k) {
+                float a = k * 2 * PI / 32, b = (k + 1) * 2 * PI / 32;
+                SDL_RenderLine(ren, x + std::cos(a) * ring, y + std::sin(a) * ring,
+                               x + std::cos(b) * ring, y + std::sin(b) * ring);
+            }
+        }
+        if (t == Rainbow) {
+            float pulse = .8f + .2f * std::sin(elapsed * 6);
+            glow(x, y, radius * 2.5f, radius * 2.5f, c, .7f * pulse * alpha,
+                 SDL_BLENDMODE_ADD);
+            for (int k = 0; k < 6; ++k) {
+                float angle = elapsed * 1.4f + k * PI / 3;
+                float px = x + std::cos(angle) * radius * 1.17f;
+                float py = y + std::sin(angle) * radius * 1.17f;
+                glow(px, py, radius * .55f, radius * .55f, rainbowColor(k * PI / 3),
+                     .85f * alpha, SDL_BLENDMODE_ADD);
+                rect(px - 1, py - 1, 2, 2, {1, 1, 1}, alpha * pulse);
+            }
+        }
         const bool clearCrystal = (t == 4 || t == 6); // red / cyan
         glow(x, y, radius * 1.65f, radius * 1.65f, c, (clearCrystal ? .20f : .32f) * alpha,
              SDL_BLENDMODE_ADD);
@@ -461,6 +507,9 @@ struct Game {
         fluid.clear();
         drops.clear();
         marked = {};
+        rewardCell = lightningOrigin = -1;
+        suppressSpecialRewards = false;
+        lightning.clear();
         cursor = 0;
         selected = a = z = -1;
         score = chain = levelScore = 0;
@@ -480,28 +529,110 @@ struct Game {
         } else
             state(Phase::Over);
     }
-    void check() {
+    void popMarked() {
+        ++chain;
+        audio.playMatch();
+        for (int i = 0; i < N * N; ++i)
+            if (marked[i]) {
+                burst(i);
+                score += chain;
+                levelScore += chain;
+            }
+        shake = std::min(7.f, 2.f + chain);
+        state(Phase::Pop);
+    }
+    void activateRainbow(int origin, int type) {
+        marked = rainbowTargets(b, origin, type);
+        rewardCell = -1;
+        suppressSpecialRewards = true;
+        lightningOrigin = origin;
+        lightning.clear();
+        for (int i = 0; i < N * N; ++i) {
+            if (!marked[i] || i == origin)
+                continue;
+            LightningBolt bolt{};
+            float dx = gx(i) - gx(origin), dy = gy(i) - gy(origin);
+            float length = std::hypot(dx, dy);
+            for (int k = 0; k < int(bolt.points.size()); ++k) {
+                float u = float(k) / (bolt.points.size() - 1);
+                float jitter = (k == 0 || k == int(bolt.points.size()) - 1)
+                                   ? 0.f : (rnd() - .5f) * 24.f;
+                bolt.points[k] = {gx(origin) + dx * u - dy / length * jitter,
+                                  gy(origin) + dy * u + dx / length * jitter};
+            }
+            lightning.push_back(bolt);
+        }
+        state(Phase::Lightning);
+    }
+    void activateBomb(int origin) {
+        marked = bombTargets(b, origin);
+        rewardCell = -1;
+        suppressSpecialRewards = true;
+        selected = -1;
+        chain = 0;
+        popMarked();
+        shake = 7.f;
+    }
+    void drawLightning(float off) {
+        if (phase != Phase::Lightning && !(phase == Phase::Pop && lightningOrigin >= 0))
+            return;
+        float alpha = phase == Phase::Pop ? 1 - phaseTime / .18f : 1;
+        alpha *= .8f + .2f * std::sin(elapsed * 90);
+        float reach = phase == Phase::Lightning ? std::min(1.f, phaseTime / .16f) : 1.f;
+        RGB c = rainbowColor();
+        SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_ADD);
+        for (const auto &bolt : lightning) {
+            for (int k = 1; k < int(bolt.points.size()); ++k) {
+                float progress = reach * (bolt.points.size() - 1) - (k - 1);
+                if (progress <= 0)
+                    break;
+                auto p = bolt.points[k - 1], q = bolt.points[k];
+                q = {p.x + (q.x - p.x) * std::min(1.f, progress),
+                     p.y + (q.y - p.y) * std::min(1.f, progress)};
+                color(c, alpha * .5f);
+                for (int d = -2; d <= 2; ++d)
+                    SDL_RenderLine(ren, p.x + off + d, p.y, q.x + off + d, q.y);
+                color({.9f, .97f, 1}, alpha);
+                SDL_RenderLine(ren, p.x + off, p.y, q.x + off, q.y);
+            }
+            if (reach >= 1) {
+                auto end = bolt.points.back();
+                glow(end.x + off, end.y, S * .65f, S * .65f, c, alpha, SDL_BLENDMODE_ADD);
+            }
+        }
+        glow(gx(lightningOrigin) + off, gy(lightningOrigin), S, S, c, alpha,
+             SDL_BLENDMODE_ADD);
+        SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+    }
+    void check(bool afterSwap = false) {
         marked = matches(b);
+        rewardCell = rainbowReward(marked, !suppressSpecialRewards,
+                                          afterSwap ? z : -1, afterSwap ? a : -1);
+        rewardType = Rainbow;
+        if (rewardCell < 0) {
+            rewardCell = bombReward(marked, !suppressSpecialRewards,
+                                    afterSwap ? z : -1, afterSwap ? a : -1);
+            rewardType = Bomb;
+        }
         if (any(marked)) {
-            ++chain;
-            audio.playMatch();
-            for (int i = 0; i < N * N; ++i)
-                if (marked[i]) {
-                    burst(i);
-                    score += chain;
-                    levelScore += chain;
-                }
-            shake = std::min(7.f, 2.f + chain);
-            state(Phase::Pop);
+            popMarked();
         } else {
             if (!has_move(b))
                 freshBoard();
             chain = 0;
+            suppressSpecialRewards = false;
             state(Phase::Idle);
         }
     }
     void collapse() {
         drops.clear();
+        lightning.clear();
+        lightningOrigin = -1;
+        if (rewardCell >= 0) {
+            b[rewardCell] = rewardType;
+            marked[rewardCell] = false;
+            rewardCell = -1;
+        }
         for (int x = 0; x < N; ++x) {
             int write = N - 1;
             for (int y = N - 1; y >= 0; --y) {
@@ -529,6 +660,10 @@ struct Game {
     void select() {
         if (phase != Phase::Idle)
             return;
+        if (b[cursor] == Bomb) {
+            activateBomb(cursor);
+            return;
+        }
         if (selected < 0) {
             selected = cursor;
             return;
@@ -588,6 +723,13 @@ struct Game {
                 }
                 if (phase != Phase::Idle)
                     continue;
+                // DEBUG KEYS: toggle DebugKeysEnabled above to disable both.
+                if (DebugKeysEnabled) {
+                    if (k == SDLK_F3)
+                        addRandomBomb(b, rng);
+                    if (k == SDLK_F4)
+                        addRandomRainbow(b, rng);
+                }
                 if (k == SDLK_LEFT && cursor % N > 0)
                     --cursor;
                 if (k == SDLK_RIGHT && cursor % N < N - 1)
@@ -645,15 +787,21 @@ struct Game {
             bool ok = valid(b, a, z);
             std::swap(b[a], b[z]);
             std::swap(gemStyles[a], gemStyles[z]);
-            if (ok)
-                check();
-            else
+            if (ok) {
+                if (b[a] == Rainbow || b[z] == Rainbow) {
+                    int origin = b[a] == Rainbow ? a : z;
+                    activateRainbow(origin, b[origin == a ? z : a]);
+                } else
+                    check(true);
+            } else
                 state(Phase::Undo);
         } else if (phase == Phase::Undo && phaseTime >= .17f) {
             std::swap(b[a], b[z]);
             std::swap(gemStyles[a], gemStyles[z]);
             state(Phase::Idle);
-        } else if (phase == Phase::Pop && phaseTime >= .18f)
+        } else if (phase == Phase::Lightning && phaseTime >= .32f)
+            popMarked();
+        else if (phase == Phase::Pop && phaseTime >= .18f)
             collapse();
         else if (phase == Phase::Fall && phaseTime >= .27f)
             check();
@@ -772,9 +920,13 @@ struct Game {
                         {1, .3f, .65f});
         }
         drawEffects();
+        drawLightning(off);
         if (chain > 1)
             text("COMBO x" + std::to_string(chain), W / 2, 112, 38, {1, .75f, .25f}, true);
-        text("ARROWS / SPACE  |  MOUSE  |  F11", W / 2, 730, 20, {.65f, .6f, .85f}, true);
+        text(DebugKeysEnabled
+                 ? "ARROWS / SPACE  |  MOUSE  |  F11  |  F3: BOMB  |  F4: RAINBOW"
+                 : "ARROWS / SPACE  |  MOUSE  |  F11", W / 2, 730, 20,
+             {.65f, .6f, .85f}, true);
         if (phase == Phase::Begin || phase == Phase::Over || phase == Phase::NameEntry) {
             rect(0, 0, W, H, {.015f, .01f, .04f}, .88f);
             if (phase == Phase::Begin) {
@@ -874,7 +1026,7 @@ int main(int argc, char *argv[]) {
     g.settings = g.save.parent_path() / "settings.txt";
     g.initEffects();
     g.audio.init();
-    g.boardArt = g.loadArt("pelitausta_2.png");
+    g.boardArt = g.loadArt("pelitausta_3.png");
     g.logoArt = g.loadArt("gemfall2_logo.png");
     g.loadExplosionFrames();
     if (!g.boardArt)
@@ -916,4 +1068,5 @@ int main(int argc, char *argv[]) {
     SDL_DestroyWindow(g.win);
     TTF_Quit();
     SDL_Quit();
+    return 0;
 }
