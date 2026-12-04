@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(Gemfall2 VERSION 1.0.0 LANGUAGES CXX)
+project(Gemfall2 VERSION 1.1.0 LANGUAGES CXX)
 
 # CMake's project version must be numeric; keep the release suffix here.
 set(GEMFALL_RELEASE_VERSION "1.1")
