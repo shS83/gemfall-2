@@ -1,4 +1,4 @@
-# Gemfall 2 v1.0b
+# Gemfall 2 v1.1
 
 ## a 2.5D gem matching game. A second release in its series.
 
